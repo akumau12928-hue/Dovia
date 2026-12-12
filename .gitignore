@@ -1,0 +1,55 @@
+# ==============================
+# DownVid
+# ==============================
+
+# Environment variables and local secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Downloaded videos and temporary output
+downloads/
+*.mp4
+*.mkv
+*.webm
+*.mov
+*.part
+*.part-*
+*.ytdl
+
+# yt-dlp binary (download it locally with setup-ytdlp.bat)
+yt-dlp.exe
+
+# FFmpeg binaries (install separately; do not commit large executables)
+ffmpeg.exe
+ffprobe.exe
+
+# Runtime logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+downvideo-log-*.txt
+logs/
+
+# Local certificates and private keys
+certs/
+*.key
+*.pem
+
+# Test coverage and generated output
+coverage/
+dist/
+build/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local editor settings
+.vscode/
+.idea/

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fb">
+  <meta name="description" content="DownVideo — unduh video dari YouTube, TikTok, dan Instagram dengan pilihan kualitas MP4.">
+  <title>DownVideo — Video Downloader</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="DownVideo beranda">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 17v3h14v-3"/></svg>
+        </span>
+        <span class="brand-name">Down<span>Video</span></span>
+      </a>
+      <div class="topbar-right">
+        <span class="platform-note">YouTube <i>·</i> TikTok <i>·</i> Instagram</span>
+        <span class="api-status" id="apiStatus"><span class="status-dot"></span><span id="apiStatusText">Memeriksa server</span></span>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero" aria-labelledby="pageTitle">
+        <div class="eyebrow"><span class="eyebrow-line"></span> DOWNLOADER SEDERHANA</div>
+        <h1 id="pageTitle">Video yang kamu butuhkan,<br><span>tanpa langkah rumit.</span></h1>
+        <p class="hero-copy">Tempel tautan video, pilih kualitas MP4, lalu unduh. Satu alur yang sama untuk desktop maupun HP.</p>
+      </section>
+
+      <section class="workspace" aria-label="Form download video">
+        <div class="input-card">
+          <form id="inspectForm" novalidate>
+            <label for="videoUrl">Tautan video</label>
+            <div class="url-row">
+              <div class="url-field-wrap">
+                <svg class="link-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l3-3A5 5 0 0 0 13 2.93l-1.72 1.72M14 11a5 5 0 0 0-7.07 0l-3 3A5 5 0 0 0 11 21.07l1.72-1.72"/></svg>
+                <input id="videoUrl" name="url" type="url" inputmode="url" autocomplete="url" placeholder="Tempel URL YouTube, TikTok, atau Instagram..." required maxlength="4096">
+                <button class="paste-button" id="pasteButton" type="button" title="Tempel dari clipboard">Tempel</button>
+              </div>
+              <button class="primary-button inspect-button" id="inspectButton" type="submit">
+                <span class="button-label">Periksa video</span>
+                <svg class="button-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+              </button>
+            </div>
+            <div class="form-foot">
+              <span>Format output: <strong>MP4</strong></span>
+              <span class="supported-platforms"><b class="platform-dot youtube"></b>YouTube <b class="platform-dot tiktok"></b>TikTok <b class="platform-dot instagram"></b>Instagram</span>
+            </div>
+          </form>
+          <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
+        </div>
+
+        <section class="access-card" id="accessCard" hidden aria-label="Kunci akses server">
+          <div class="access-copy">
+            <strong>Server ini memakai access key</strong>
+            <span>Masukkan kunci dari administrator. Kunci hanya disimpan sementara di tab browser ini.</span>
+          </div>
+          <form id="accessForm" class="access-form">
+            <input id="accessKey" type="password" placeholder="Access key" autocomplete="off" aria-label="Access key">
+            <button class="secondary-button" type="submit">Simpan kunci</button>
+          </form>
+        </section>
+
+        <section class="result-card" id="resultCard" hidden aria-labelledby="resultHeading">
+          <div class="section-heading">
+            <div>
+              <span class="section-kicker">VIDEO DITEMUKAN</span>
+              <h2 id="resultHeading">Pilih kualitas video</h2>
+            </div>
+            <span class="platform-badge" id="platformBadge">Platform</span>
+          </div>
+
+          <div class="video-summary">
+            <div class="thumbnail-wrap" id="thumbnailWrap">
+              <img id="thumbnail" alt="Thumbnail video" hidden>
+              <div class="thumbnail-fallback" id="thumbnailFallback">
+                <svg viewBox="0 0 32 32" aria-hidden="true"><path d="m12 8 12 8-12 8z"/></svg>
+              </div>
+              <span class="duration-chip" id="durationChip" hidden></span>
+            </div>
+            <div class="video-meta">
+              <h3 id="videoTitle">Judul video</h3>
+              <p id="videoAuthor">Sumber video</p>
+              <div class="summary-tags">
+                <span class="summary-tag" id="videoDuration">Durasi —</span>
+                <span class="summary-tag">MP4</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="format-list" id="formatList" role="group" aria-label="Pilihan download standar atau HD"></div>
+          <div class="result-actions">
+            <button class="text-button" id="resetButton" type="button">Periksa link lain</button>
+          </div>
+        </section>
+
+        <dialog class="download-dialog" id="downloadDialog" aria-labelledby="jobHeading">
+          <section class="job-card" id="jobCard">
+            <div class="job-head">
+              <div>
+                <span class="section-kicker">PROSES DOWNLOAD</span>
+                <h2 id="jobHeading">Menyiapkan file</h2>
+              </div>
+              <span class="job-status queued" id="jobStatus">Antrean</span>
+            </div>
+            <p class="job-message" id="jobMessage">Menunggu giliran download...</p>
+            <div class="progress-track" role="progressbar" aria-label="Progress download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressTrack">
+              <span class="progress-fill" id="progressFill"></span>
+            </div>
+            <div class="progress-meta">
+              <strong id="progressPercent">0%</strong>
+              <span id="progressDetails">Menunggu proses dimulai</span>
+            </div>
+            <div class="job-actions">
+              <button class="secondary-button cancel-button" id="cancelButton" type="button">Batalkan</button>
+              <button class="secondary-button close-dialog-button" id="closeDialogButton" type="button" hidden>Tutup</button>
+            </div>
+            <div class="job-footnote" id="jobFootnote">File akan tersedia setelah proses dan validasi selesai.</div>
+          </section>
+        </dialog>
+      </section>
+
+      <section class="how-it-works" aria-label="Cara menggunakan DownVideo">
+        <div class="how-title"><span class="section-kicker">CARA PAKAI</span><h2>Tiga langkah sederhana</h2></div>
+        <div class="steps-grid">
+          <article class="step-item"><span class="step-number">01</span><div><h3>Tempel tautan</h3><p>Salin link video publik dari platform yang didukung.</p></div></article>
+          <article class="step-item"><span class="step-number">02</span><div><h3>Pilih kualitas</h3><p>Pilih Download biasa atau Download HD sesuai kebutuhan.</p></div></article>
+          <article class="step-item"><span class="step-number">03</span><div><h3>Unduh otomatis</h3><p>File MP4 langsung dikirim ke unduhan browser setelah selesai.</p></div></article>
+        </div>
+      </section>
+
+      <section class="privacy-note">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg>
+        <p>Gunakan hanya untuk video yang kamu miliki atau berhak unduh. File sementara di server akan dibersihkan otomatis.</p>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <a class="brand footer-brand" href="/" aria-label="DownVideo beranda"><span class="brand-mark"><svg viewBox="0 0 24 24"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 17v3h14v-3"/></svg></span><span class="brand-name">Down<span>Video</span></span></a>
+      <span>Fokus pada fungsi. Dibuat untuk layar besar dan kecil.</span>
+      <span class="version-label" id="versionLabel">Web v1.6</span>
+    </footer>
+  </div>
+
+  <noscript><div class="noscript">DownVideo membutuhkan JavaScript untuk memeriksa dan mengunduh video.</div></noscript>
+</body>
+</html>
