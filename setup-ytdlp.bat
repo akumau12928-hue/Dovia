@@ -4,9 +4,9 @@ cd /d "%~dp0"
 
 set "YTDLP_URL=https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
 
-echo ============================================
-echo  DownVideo v11 - Setup yt-dlp + FFmpeg + FFprobe
-echo ============================================
+echo ===============================================
+echo  DownVid v1.0 - Setup yt-dlp + FFmpeg + FFprobe
+echo ===============================================
 echo.
 
 if exist "yt-dlp.exe" (
