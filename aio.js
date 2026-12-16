@@ -9,8 +9,9 @@
  */
 import { setTimeout as sleep } from 'node:timers/promises'
 import { spawn } from 'node:child_process'
-import { createWriteStream } from 'node:fs'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { constants as fsConstants, createWriteStream } from 'node:fs'
+import { copyFile, link, mkdir, rm, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline/promises'
@@ -955,6 +956,47 @@ function safeFilePart(value) {
   return name
 }
 
+const HARD_LINK_UNAVAILABLE = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'EMLINK'])
+
+/**
+ * Commit a completed temporary download without ever overwriting an existing file.
+ * Hard-link creation is an atomic, exclusive operation. Filesystems that do not
+ * support hard links fall back to an exclusive copy.
+ */
+export async function commitDownloadedFile(tempPath, outputDir, baseName, extension = 'mp4') {
+  let suffix = 0
+
+  while (true) {
+    const fileName = `${baseName}${suffix ? ` (${suffix})` : ''}.${extension}`
+    const destination = resolve(outputDir, fileName)
+
+    try {
+      await link(tempPath, destination)
+      await rm(tempPath, { force: true }).catch(() => {})
+      return { path: destination, fileName }
+    } catch (error) {
+      if (error?.code === 'EEXIST') {
+        suffix += 1
+        continue
+      }
+      if (!HARD_LINK_UNAVAILABLE.has(error?.code)) throw error
+    }
+
+    try {
+      await copyFile(tempPath, destination, fsConstants.COPYFILE_EXCL)
+      await rm(tempPath, { force: true }).catch(() => {})
+      return { path: destination, fileName }
+    } catch (error) {
+      if (error?.code === 'EEXIST') {
+        suffix += 1
+        continue
+      }
+      await rm(destination, { force: true }).catch(() => {})
+      throw error
+    }
+  }
+}
+
 function outputExtension(video, audio = null) {
   const videoExt = String(video.extension || '').toLowerCase()
   const audioExt = String(audio?.extension || '').toLowerCase()
@@ -1274,20 +1316,9 @@ export async function downloadMedia(result, selectedMedia, options = {}) {
   const outputDir = resolve(options.outputDir || resolve(MODULE_DIR, 'downloads'))
   await mkdir(outputDir, { recursive: true })
   const baseName = safeFilePart(options.fileName || result.title || 'video')
-  let destination = resolve(outputDir, `${baseName}.${extension}`)
-  let suffix = 1
-  while (true) {
-    try {
-      await writeFile(destination, '', { flag: 'wx' })
-      await rm(destination, { force: true })
-      break
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error
-      destination = resolve(outputDir, `${baseName} (${suffix++}).${extension}`)
-    }
-  }
-  // Keep the real extension at the end so FFmpeg can infer the output container.
-  const tempPath = `${destination.slice(0, -(extension.length + 1))}.part-${process.pid}-${Date.now()}.${extension}`
+  // A unique temporary path prevents concurrent jobs from sharing a partial file.
+  // The final user-facing name is selected atomically after the download is verified.
+  const tempPath = resolve(outputDir, `.${baseName}.part-${randomUUID()}.${extension}`)
   const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {}
   try {
     let bytesWritten = 0
@@ -1306,11 +1337,11 @@ export async function downloadMedia(result, selectedMedia, options = {}) {
     if (!bytesWritten) throw new DoviaScraperError('File hasil download kosong.', { code: 'EMPTY_DOWNLOAD' })
     // A download is not declared successful until FFprobe confirms both streams.
     const streamValidation = await validateAudioVideoFile(tempPath, options)
-    await rename(tempPath, destination)
+    const committed = await commitDownloadedFile(tempPath, outputDir, baseName, extension)
     return {
       ok: true,
-      path: destination,
-      fileName: destination.split(/[\\/]/).pop(),
+      path: committed.path,
+      fileName: committed.fileName,
       bytes: bytesWritten,
       formattedSize: bytes(bytesWritten),
       quality: video.quality,
