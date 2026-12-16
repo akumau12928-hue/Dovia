@@ -58,11 +58,11 @@ On Windows, `setup-ytdlp.bat` can download or update yt-dlp, check FFmpeg, attem
 
 ### 1. Clone the repository
 
-The repository URL currently uses the name `DownVid`:
+The repository URL currently uses the name `Dovia`:
 
 ```bash
-git clone https://github.com/akumau12928-hue/DownVid.git
-cd DownVid
+git clone https://github.com/akumau12928-hue/Dovia.git
+cd Dovia
 ```
 
 ### 2. Set up the media tools (Windows)
@@ -91,7 +91,7 @@ copy .env.example .env
 
 The default configuration binds the server to `127.0.0.1`, so it is accessible only from the same computer. For access over a LAN, configure `HOST=0.0.0.0` and set `DOVIA_ACCESS_KEY` to a random value of at least 24 characters. Keep the real `.env` file private; it is excluded from Git by `.gitignore`.
 
-For compatibility with older local configurations, the server also accepts `DOWNVIDEO_ACCESS_KEY`. New configurations should use `DOVIA_ACCESS_KEY`.
+For compatibility with older local configurations, the server also accepts `DoviaEO_ACCESS_KEY`. New configurations should use `DOVIA_ACCESS_KEY`.
 
 ### 5. Run checks and tests
 
