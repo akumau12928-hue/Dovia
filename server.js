@@ -4,7 +4,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, rm } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { downvideoDl, getVideoChoices, downloadMedia } from './aio.js'
+import { doviaDl, getVideoChoices, downloadMedia } from './aio.js'
 
 const ROOT_DIR = fileURLToPath(new URL('.', import.meta.url))
 const DEFAULT_DOWNLOAD_DIR = resolve(ROOT_DIR, 'downloads')
@@ -31,6 +31,11 @@ function loadEnvFile() {
 }
 
 loadEnvFile()
+
+function configuredAccessKey() {
+  // Keep the previous variable as a migration fallback for existing local .env files.
+  return process.env.DOVIA_ACCESS_KEY || process.env.DOWNVIDEO_ACCESS_KEY || ''
+}
 
 function envInt(name, fallback, min, max) {
   const value = Number.parseInt(process.env[name] || '', 10)
@@ -104,13 +109,13 @@ function safeMessage(error) {
 }
 
 function safeMp4FileName(input) {
-  const raw = String(input || 'DownVideo.mp4').replace(/\\/g, '/').split('/').pop() || 'DownVideo.mp4'
+  const raw = String(input || 'Dovia.mp4').replace(/\\/g, '/').split('/').pop() || 'Dovia.mp4'
   const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim()
   const stem = cleaned.replace(/\.[^.]*$/, '')
     .replace(/[<>:\"/\\|?*]/g, '_')
     .replace(/[. ]+$/g, '')
     .slice(0, 120)
-  const safeStem = stem && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(stem) ? stem : 'DownVideo'
+  const safeStem = stem && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(stem) ? stem : 'Dovia'
   return `${safeStem}.mp4`
 }
 
@@ -144,7 +149,7 @@ function streamMp4Download(res, filePath, fileName, onResponseFinished, onSource
       if (!responseFinished || !sourceClosed || finalized) return
       finalized = true
       Promise.resolve(onSourceClosedAfterResponse?.()).catch((error) => {
-        console.error('[DownVideo:download-cleanup]', error?.message || error)
+        console.error('[Dovia:download-cleanup]', error?.message || error)
       })
     }
 
@@ -153,7 +158,7 @@ function streamMp4Download(res, filePath, fileName, onResponseFinished, onSource
       try {
         onResponseFinished?.()
       } catch (error) {
-        console.error('[DownVideo:download-status]', error?.message || error)
+        console.error('[Dovia:download-status]', error?.message || error)
       }
       finalizeCleanupIfReady()
     })
@@ -233,11 +238,11 @@ function keyMatches(candidate, expected) {
 
 /** Create the API app. Dependency injection keeps the queue testable without live sites. */
 export function createApp({
-  scraper = downvideoDl,
+  scraper = doviaDl,
   choicesBuilder = getVideoChoices,
   downloader = downloadMedia,
   downloadDir = DEFAULT_DOWNLOAD_DIR,
-  accessKey = process.env.DOWNVIDEO_ACCESS_KEY || '',
+  accessKey = configuredAccessKey(),
   maxConcurrentDownloads = envInt('MAX_CONCURRENT_DOWNLOADS', 1, 1, 3),
   maxQueueSize = envInt('MAX_QUEUE_SIZE', 8, 1, 30),
   maxConcurrentInspections = envInt('MAX_CONCURRENT_INSPECTIONS', 2, 1, 5),
@@ -271,7 +276,7 @@ export function createApp({
   const requireKey = (req, res, next) => {
     if (!accessKey) return next()
     const bearer = req.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]
-    const supplied = req.get('x-downvideo-key') || bearer || ''
+    const supplied = req.get('x-dovia-key') || req.get('x-downvideo-key') || bearer || ''
     if (!keyMatches(supplied, accessKey)) {
       return res.status(401).json({ error: { code: 'ACCESS_KEY_REQUIRED', message: 'Access key tidak ada atau salah.' } })
     }
@@ -281,7 +286,7 @@ export function createApp({
   app.get('/api/health', (req, res) => {
     res.json({
       ok: true,
-      name: 'DownVideo API',
+      name: 'Dovia API',
       version: APP_VERSION,
       requiresAccessKey: Boolean(accessKey),
       queue: { waiting: queue.filter((job) => job.status === 'queued').length, running: activeDownloads },
@@ -304,7 +309,7 @@ export function createApp({
           logger: (entry) => {
             // Never log media URLs, request headers, or cookies.
             const level = ['error', 'warn'].includes(entry?.level) ? entry.level : 'info'
-            console[level === 'error' ? 'error' : 'log'](`[DownVideo:${level}] ${String(entry?.message || 'scraper event').slice(0, 180)}${entry?.code ? ` (${entry.code})` : ''}`)
+            console[level === 'error' ? 'error' : 'log'](`[Dovia:${level}] ${String(entry?.message || 'scraper event').slice(0, 180)}${entry?.code ? ` (${entry.code})` : ''}`)
           },
         })
       } finally {
@@ -541,7 +546,7 @@ export function createApp({
     const status = Number(error?.status) || (error?.type === 'entity.too.large' ? 413 : 500)
     const code = error?.code || (error?.type === 'entity.too.large' ? 'BODY_TOO_LARGE' : 'INTERNAL_ERROR')
     const message = status >= 500 ? 'Terjadi kesalahan internal pada API.' : safeMessage(error)
-    if (status >= 500) console.error('[DownVideo:API]', error?.stack || error)
+    if (status >= 500) console.error('[Dovia:API]', error?.stack || error)
     res.status(status).json({ error: { code, message } })
   })
 
@@ -572,21 +577,21 @@ export function createApp({
 export async function startServer() {
   const host = process.env.HOST || '127.0.0.1'
   const port = envInt('PORT', 3000, 1, 65535)
-  const accessKey = process.env.DOWNVIDEO_ACCESS_KEY || ''
+  const accessKey = configuredAccessKey()
   const remoteBind = !isLoopbackHost(host)
 
   if (remoteBind && !accessKey) {
-    console.error('Keamanan: HOST bukan loopback. Atur DOWNVIDEO_ACCESS_KEY sebelum membuka API ke jaringan.')
+    console.error('Keamanan: HOST bukan loopback. Atur DOVIA_ACCESS_KEY sebelum membuka API ke jaringan.')
     process.exitCode = 1
     return null
   }
   if (process.env.NODE_ENV === 'production' && !accessKey) {
-    console.error('Keamanan: DOWNVIDEO_ACCESS_KEY wajib diatur ketika NODE_ENV=production.')
+    console.error('Keamanan: DOVIA_ACCESS_KEY wajib diatur ketika NODE_ENV=production.')
     process.exitCode = 1
     return null
   }
   if (accessKey && accessKey.length < 24) {
-    console.error('Keamanan: DOWNVIDEO_ACCESS_KEY minimal 24 karakter.')
+    console.error('Keamanan: DOVIA_ACCESS_KEY minimal 24 karakter.')
     process.exitCode = 1
     return null
   }
@@ -601,13 +606,13 @@ export async function startServer() {
 
   const app = createApp({ accessKey })
   const server = app.listen(port, host, () => {
-    console.log(`DownVideo Web v${APP_VERSION} berjalan di http://${host}:${port}`)
+    console.log(`Dovia Web v${APP_VERSION} berjalan di http://${host}:${port}`)
     console.log(`Mode akses: ${accessKey ? 'Access key aktif' : 'Lokal tanpa access key'}`)
     console.log('Website: GET / | API: GET /api/health | POST /api/inspect | POST /api/download | GET/DELETE /api/jobs/:id')
     console.log('Mesin downloader: aio.js v12 (tidak dimodifikasi)')
   })
   const shutdown = () => {
-    console.log('\nMenutup DownVideo API...')
+    console.log('\nMenutup Dovia API...')
     app.locals.close()
     server.close(() => process.exit(0))
     setTimeout(() => process.exit(1), 10_000).unref()
@@ -619,7 +624,7 @@ export async function startServer() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   startServer().catch((error) => {
-    console.error('DownVideo API gagal dijalankan:', error?.message || error)
+    console.error('Dovia API gagal dijalankan:', error?.message || error)
     process.exitCode = 1
   })
 }

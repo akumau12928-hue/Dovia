@@ -1,6 +1,7 @@
 {
-  "name": "downvideo-web-api",
+  "name": "dovia-web-api",
   "version": "1.6.0",
+  "description": "A personal media downloader with a 3-in-1 roadmap for video, audio, and images. Video downloading is currently available.",
   "private": true,
   "type": "module",
   "engines": {

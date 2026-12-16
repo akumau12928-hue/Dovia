@@ -1,7 +1,7 @@
 const $ = (selector) => document.querySelector(selector)
 const state = {
   health: null,
-  accessKey: sessionStorage.getItem('downvideoAccessKey') || '',
+  accessKey: sessionStorage.getItem('doviaAccessKey') || '',
   inspection: null,
   job: null,
   pollTimer: null,
@@ -61,7 +61,7 @@ function setButtonLoading(button, loading, loadingText = 'Memproses...') {
 
 async function apiRequest(path, options = {}) {
   const headers = new Headers(options.headers || {})
-  if (state.accessKey) headers.set('x-downvideo-key', state.accessKey)
+  if (state.accessKey) headers.set('x-dovia-key', state.accessKey)
   if (options.body && !headers.has('content-type')) headers.set('content-type', 'application/json')
   const response = await fetch(path, { ...options, headers, cache: 'no-store' })
   const contentType = response.headers.get('content-type') || ''
@@ -302,7 +302,7 @@ async function checkServer() {
     return health
   } catch {
     setApiStatus('offline', 'Server tidak terhubung')
-    showNotice('API DownVideo belum terhubung. Pastikan server.js sedang berjalan, lalu muat ulang halaman.', 'error')
+    showNotice('API Dovia belum terhubung. Pastikan server.js sedang berjalan, lalu muat ulang halaman.', 'error')
     return null
   }
 }
@@ -418,7 +418,7 @@ el.pasteButton.addEventListener('click', async () => {
   if (!window.isSecureContext || !navigator.clipboard?.readText) {
     el.videoUrl.focus()
     const message = !window.isSecureContext
-      ? 'Akses clipboard otomatis membutuhkan HTTPS atau localhost. Saat DownVideo dibuka lewat IP lokal HTTP di Android, browser memblokir izin clipboard. Untuk sekarang, tekan dan tahan kolom tautan lalu pilih Tempel.'
+      ? 'Akses clipboard otomatis membutuhkan HTTPS atau localhost. Saat Dovia dibuka lewat IP lokal HTTP di Android, browser memblokir izin clipboard. Untuk sekarang, tekan dan tahan kolom tautan lalu pilih Tempel.'
       : 'Browser ini tidak menyediakan akses clipboard otomatis. Tekan dan tahan kolom tautan lalu pilih Tempel.'
     showNotice(message, 'info')
     return
@@ -452,7 +452,7 @@ el.accessForm.addEventListener('submit', (event) => {
     return
   }
   state.accessKey = value
-  sessionStorage.setItem('downvideoAccessKey', value)
+  sessionStorage.setItem('doviaAccessKey', value)
   el.accessKey.value = ''
   el.accessCard.hidden = true
   showNotice('Access key disimpan sementara di tab ini. Coba periksa URL lagi.', 'success')

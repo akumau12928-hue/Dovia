@@ -5,7 +5,7 @@ cd /d "%~dp0"
 set "YTDLP_URL=https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
 
 echo ===============================================
-echo  DownVIA v1.0 - Setup yt-dlp + FFmpeg + FFprobe
+echo  Dovia v1.0 - Setup yt-dlp + FFmpeg + FFprobe
 echo ===============================================
 echo.
 

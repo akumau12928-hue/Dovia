@@ -22,7 +22,7 @@ test('URL validator rejects arbitrary hosts, local addresses, and non-video page
 })
 
 test('API inspects, queues, reports progress, and serves a validated MP4 file', async (t) => {
-  const tempRoot = await mkdtemp(join(tmpdir(), 'downvideo-api-test-'))
+  const tempRoot = await mkdtemp(join(tmpdir(), 'dovia-api-test-'))
   const downloadDir = join(tempRoot, 'downloads')
   let generatedDownloadPath = ''
   const app = createApp({
@@ -53,7 +53,7 @@ test('API inspects, queues, reports progress, and serves a validated MP4 file', 
   const server = app.listen(0, '127.0.0.1')
   await new Promise((resolve) => server.once('listening', resolve))
   const baseUrl = `http://127.0.0.1:${server.address().port}`
-  const headers = { 'content-type': 'application/json', 'x-downvideo-key': ACCESS_KEY }
+  const headers = { 'content-type': 'application/json', 'x-dovia-key': ACCESS_KEY }
 
   t.after(async () => {
     app.locals.close()
@@ -64,7 +64,7 @@ test('API inspects, queues, reports progress, and serves a validated MP4 file', 
   const homeResponse = await fetch(`${baseUrl}/`)
   assert.equal(homeResponse.status, 200)
   const homeHtml = await homeResponse.text()
-  assert.match(homeHtml, /DownVideo/)
+  assert.match(homeHtml, /Dovia/)
   assert.doesNotMatch(homeHtml, /Simpan MP4/)
   assert.match(homeHtml, /<dialog class=\"download-dialog\" id=\"downloadDialog\"/)
   assert.doesNotMatch(homeHtml, /formatCount|Pilih kualitas video.*format/i)

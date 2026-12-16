@@ -1,11 +1,11 @@
 /**
- * Name : DownVideo Scraper
+ * Name : Dovia Media Engine
  * Owner : Zane
  * SL : https://whatsapp.com/channel/0029VbBe2Xt1t90gnNzfxc1F
  * Base Web : https://downvideo.me/en/
  * Type : Scraper
  * Function : all in one video downloader
- * Note : yt-dlp-first for YouTube, TikTok, Instagram; DownVideo fallback.
+ * Note : yt-dlp-first for YouTube, TikTok, and Instagram; legacy external fallback retained.
  */
 import { setTimeout as sleep } from 'node:timers/promises'
 import { spawn } from 'node:child_process'
@@ -28,10 +28,10 @@ const YT_CLIENTS = [
   ['ANDROID', '3', '20.10.38', 'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip', { androidSdkVersion: 35, osName: 'Android', osVersion: '14' }],
   ['IOS', '5', '20.10.4', 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_3 like Mac OS X)', { deviceMake: 'Apple', deviceModel: 'iPhone16,2' }],
 ]
-export class DownVideoScraperError extends Error {
+export class DoviaScraperError extends Error {
   constructor(message, { code = 'SCRAPER_ERROR', status, cause, retryable = false } = {}) {
     super(message, { cause })
-    this.name = 'DownVideoScraperError'
+    this.name = 'DoviaScraperError'
     this.code = code
     this.status = status
     this.retryable = retryable
@@ -39,7 +39,7 @@ export class DownVideoScraperError extends Error {
 }
 const text = (v) => typeof v === 'string' && v.trim() ? v.trim() : ''
 const int = (v, fallback, min, max) => Math.max(min, Math.min(max, Math.round(Number(v ?? fallback) || fallback)))
-const wait = (ms, signal) => sleep(ms, undefined, { signal }).catch((cause) => { throw new DownVideoScraperError('Proses dibatalkan', { code: 'ABORTED', cause }) })
+const wait = (ms, signal) => sleep(ms, undefined, { signal }).catch((cause) => { throw new DoviaScraperError('Proses dibatalkan', { code: 'ABORTED', cause }) })
 const bytes = (n) => {
   if (!n) return ''
   const i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), 3)
@@ -54,7 +54,7 @@ function urlOf(value) {
     const url = new URL(String(value))
     if (!['http:', 'https:'].includes(url.protocol)) throw new Error('protocol')
     return url
-  } catch (cause) { throw new DownVideoScraperError('URL tidak valid', { code: 'INVALID_INPUT', cause }) }
+  } catch (cause) { throw new DoviaScraperError('URL tidak valid', { code: 'INVALID_INPUT', cause }) }
 }
 function jar() {
   const store = new Map()
@@ -101,17 +101,17 @@ async function request(c, value, label, { json = true, page = false, cookies = t
       const response = await fetch(url, { method, body, redirect: 'follow', headers: headers(c, { text: !json, page, cookies, extra }), signal: c.signal ? AbortSignal.any([c.signal, timeout]) : timeout })
       c.jar.save(response, url)
       const content = await response.text()
-      if (BOT.test(content.slice(0, 20_000))) throw new DownVideoScraperError('Proteksi browser terdeteksi', { code: 'BOT_CHALLENGE', status: response.status })
+      if (BOT.test(content.slice(0, 20_000))) throw new DoviaScraperError('Proteksi browser terdeteksi', { code: 'BOT_CHALLENGE', status: response.status })
       if (!response.ok) {
-        const error = new DownVideoScraperError(`${label}: HTTP ${response.status} ${content.replace(/\s+/g, ' ').slice(0, 160)}`, { code: `HTTP_${response.status}`, status: response.status, retryable: RETRY.has(response.status) })
+        const error = new DoviaScraperError(`${label}: HTTP ${response.status} ${content.replace(/\s+/g, ' ').slice(0, 160)}`, { code: `HTTP_${response.status}`, status: response.status, retryable: RETRY.has(response.status) })
         error.retryAfter = Number(response.headers.get('retry-after')) || 0
         throw error
       }
       if (!json) return content
-      try { return JSON.parse(content) } catch (cause) { throw new DownVideoScraperError(`${label}: JSON tidak valid`, { code: 'INVALID_JSON', cause }) }
+      try { return JSON.parse(content) } catch (cause) { throw new DoviaScraperError(`${label}: JSON tidak valid`, { code: 'INVALID_JSON', cause }) }
     } catch (cause) {
-      if (c.signal?.aborted) throw new DownVideoScraperError(`${label} dibatalkan`, { code: 'ABORTED', cause })
-      const error = cause instanceof DownVideoScraperError ? cause : new DownVideoScraperError(`${label}: ${cause.message}`, { code: cause.name === 'TimeoutError' ? 'REQUEST_TIMEOUT' : 'NETWORK_ERROR', cause, retryable: true })
+      if (c.signal?.aborted) throw new DoviaScraperError(`${label} dibatalkan`, { code: 'ABORTED', cause })
+      const error = cause instanceof DoviaScraperError ? cause : new DoviaScraperError(`${label}: ${cause.message}`, { code: cause.name === 'TimeoutError' ? 'REQUEST_TIMEOUT' : 'NETWORK_ERROR', cause, retryable: true })
       if (!error.retryable || attempt === c.retries) throw error
       log(c, 'warn', 'retry', { label, code: error.code, attempt: attempt + 1 })
       await wait(error.retryAfter ? Math.min(error.retryAfter * 1000, 5000) : 1000 * 2 ** attempt, c.signal)
@@ -125,7 +125,7 @@ async function expand(value, c) {
   const response = await fetch(url, { redirect: 'follow', headers: { Accept: 'text/html', 'User-Agent': PHONE_UA } })
   c.jar.save(response, url)
   await response.body?.cancel()
-  if (!response.ok) throw new DownVideoScraperError(`Short link HTTP ${response.status}`, { code: `HTTP_${response.status}` })
+  if (!response.ok) throw new DoviaScraperError(`Short link HTTP ${response.status}`, { code: `HTTP_${response.status}` })
   return response.url || url.toString()
 }
 async function probe(media, c, referer) {
@@ -134,21 +134,21 @@ async function probe(media, c, referer) {
   c.jar.save(response, url)
   const type = (response.headers.get('content-type') || '').toLowerCase(), size = Number(response.headers.get('content-range')?.match(/\/(\d+)$/)?.[1]) || media.size || 0
   await response.body?.cancel()
-  if (!response.ok || (!type.includes('video') && !type.includes('audio') && response.status !== 206)) throw new DownVideoScraperError(`Media HTTP ${response.status}`, { code: 'MEDIA_FORBIDDEN', status: response.status })
+  if (!response.ok || (!type.includes('video') && !type.includes('audio') && response.status !== 206)) throw new DoviaScraperError(`Media HTTP ${response.status}`, { code: 'MEDIA_FORBIDDEN', status: response.status })
   const requestHeaders = { Referer: referer, 'User-Agent': c.userAgent, ...(cookie ? { Cookie: cookie } : {}) }
   return { ...media, size, formattedSize: media.formattedSize || bytes(size), contentType: type, verified: true, requestHeaders }
 }
-async function downvideoData(value, c) {
+async function legacyFallbackData(value, c) {
   const url = new URL('/wp-json/aio-dl/api', `${c.baseUrl}/`)
   url.searchParams.set('url', value)
-  try { return await request(c, url, 'DownVideo API') } catch (error) {
+  try { return await request(c, url, 'External fallback API') } catch (error) {
     // Token flow is useful for endpoint/response compatibility issues, not for server 5xx failures.
     if (!['HTTP_401', 'HTTP_403', 'HTTP_404', 'HTTP_405', 'INVALID_JSON'].includes(error.code)) throw error
-    const html = await request(c, `${c.baseUrl}/en/`, 'Token DownVideo', { json: false, page: true })
+    const html = await request(c, `${c.baseUrl}/en/`, 'External fallback token', { json: false, page: true })
     const token = html.match(/id="token"[^>]*value="([a-f0-9]{64})"/i)?.[1]
-    if (!token) throw new DownVideoScraperError('Token DownVideo tidak ditemukan', { code: 'TOKEN_MISSING' })
+    if (!token) throw new DoviaScraperError('Token DownVideo tidak ditemukan', { code: 'TOKEN_MISSING' })
     const body = new URLSearchParams({ url: value, token })
-    return request(c, new URL('/wp-json/aio-dl/video-data', `${c.baseUrl}/`), 'DownVideo token', { method: 'POST', body, extra: { 'Content-Type': 'application/x-www-form-urlencoded' } })
+    return request(c, new URL('/wp-json/aio-dl/video-data', `${c.baseUrl}/`), 'External fallback token', { method: 'POST', body, extra: { 'Content-Type': 'application/x-www-form-urlencoded' } })
   }
 }
 async function tiktokDataLegacy(value, options) {
@@ -169,12 +169,12 @@ async function tiktokDataLegacy(value, options) {
     }
     if (attempt + 1 < Math.min(c.retries + 3, 6)) await wait(300 + attempt * 200, c.signal)
   }
-  if (!verified.length) throw new DownVideoScraperError('Media TikTok tidak tersedia', { code: 'TIKTOK_MEDIA_UNAVAILABLE' })
+  if (!verified.length) throw new DoviaScraperError('Media TikTok tidak tersedia', { code: 'TIKTOK_MEDIA_UNAVAILABLE' })
   return { title: text(item.desc) || 'TikTok', author: text(item.author?.uniqueId), thumbnail: text(item.video.cover), duration: Number(item.video.duration) || null, source: 'tiktok', sid: null, medias: verified.map((m) => ({ ...m, extension: 'mp4', videoAvailable: true, audioAvailable: true })) }
 }
 async function instagramDataLegacy(value, options) {
   const c = client(options, 'https://www.instagram.com'), code = urlOf(value).pathname.match(/\/(?:p|reel|reels|tv)\/([^/?]+)/i)?.[1]
-  if (!code) throw new DownVideoScraperError('Shortcode Instagram tidak ditemukan', { code: 'INVALID_INPUT' })
+  if (!code) throw new DoviaScraperError('Shortcode Instagram tidak ditemukan', { code: 'INVALID_INPUT' })
   let item = null
   for (let attempt = 0; attempt < Math.min(c.retries + 2, 5) && !item; attempt += 1) {
     await request(c, `${c.baseUrl}/`, 'Instagram CSRF', { json: false, page: true, cookies: false })
@@ -184,11 +184,11 @@ async function instagramDataLegacy(value, options) {
     item = data?.data?.xdt_api__v1__media__shortcode__web_info?.items?.[0] || null
     if (!item) await wait(350 + attempt * 250, c.signal)
   }
-  if (!item) throw new DownVideoScraperError('Media Instagram tidak publik', { code: 'INSTAGRAM_DATA_MISSING' })
+  if (!item) throw new DoviaScraperError('Media Instagram tidak publik', { code: 'INSTAGRAM_DATA_MISSING' })
   const unique = [...new Map((item.video_versions || []).filter((v) => v.url).map((v) => [v.url, { url: v.url, quality: `${v.width || ''}x${v.height || ''}`, size: 0, formattedSize: '' }])).values()]
   const verified = []
   for (const media of unique) { try { verified.push(await probe(media, c, 'https://www.instagram.com/')) } catch { continue } }
-  if (!verified.length) throw new DownVideoScraperError('Media Instagram tidak valid', { code: 'INSTAGRAM_MEDIA_UNAVAILABLE' })
+  if (!verified.length) throw new DoviaScraperError('Media Instagram tidak valid', { code: 'INSTAGRAM_MEDIA_UNAVAILABLE' })
   return { title: text(item.caption?.text) || `Instagram ${code}`, author: text(item.user?.username), thumbnail: text(item.image_versions2?.candidates?.[0]?.url), duration: Number(item.video_duration) || null, source: 'instagram', sid: null, medias: verified.map((m) => ({ ...m, extension: 'mp4', videoAvailable: true, audioAvailable: true })) }
 }
 function youtubeFormat(f) {
@@ -247,14 +247,14 @@ function runYtDlpCommand(command, videoUrl, options = {}) {
     }
     const onAbort = () => {
       child.kill()
-      finishError(new DownVideoScraperError('Proses yt-dlp dibatalkan.', { code: 'ABORTED' }))
+      finishError(new DoviaScraperError('Proses yt-dlp dibatalkan.', { code: 'ABORTED' }))
     }
 
     let child
     try {
       child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     } catch (cause) {
-      finishError(new DownVideoScraperError(`Tidak dapat menjalankan yt-dlp: ${cause.message}`, { code: 'YTDLP_NOT_FOUND', cause }))
+      finishError(new DoviaScraperError(`Tidak dapat menjalankan yt-dlp: ${cause.message}`, { code: 'YTDLP_NOT_FOUND', cause }))
       return
     }
 
@@ -286,7 +286,7 @@ function runYtDlpCommand(command, videoUrl, options = {}) {
 
     child.on('error', (cause) => {
       const code = cause.code === 'ENOENT' ? 'YTDLP_NOT_FOUND' : 'YTDLP_SPAWN_FAILED'
-      finishError(new DownVideoScraperError(`Tidak dapat menjalankan yt-dlp (${command}): ${cause.message}`, { code, cause }))
+      finishError(new DoviaScraperError(`Tidak dapat menjalankan yt-dlp (${command}): ${cause.message}`, { code, cause }))
     })
     child.on('close', (exitCode) => {
       if (settled) return
@@ -295,11 +295,11 @@ function runYtDlpCommand(command, videoUrl, options = {}) {
       settled = true
 
       if (timedOut) {
-        rejectPromise(new DownVideoScraperError(`yt-dlp melewati batas waktu ${timeoutMs} ms.`, { code: 'YTDLP_TIMEOUT', retryable: true }))
+        rejectPromise(new DoviaScraperError(`yt-dlp melewati batas waktu ${timeoutMs} ms.`, { code: 'YTDLP_TIMEOUT', retryable: true }))
         return
       }
       if (outputTooLarge) {
-        rejectPromise(new DownVideoScraperError('Output yt-dlp terlalu besar; hentikan proses untuk mencegah penggunaan memori berlebihan.', { code: 'YTDLP_OUTPUT_TOO_LARGE' }))
+        rejectPromise(new DoviaScraperError('Output yt-dlp terlalu besar; hentikan proses untuk mencegah penggunaan memori berlebihan.', { code: 'YTDLP_OUTPUT_TOO_LARGE' }))
         return
       }
       if (exitCode !== 0) {
@@ -311,14 +311,14 @@ function runYtDlpCommand(command, videoUrl, options = {}) {
         } else if (/javascript runtime|js runtime|ejs/i.test(detail)) code = 'YTDLP_JS_RUNTIME_ERROR'
         else if (/video unavailable|this video is unavailable/i.test(detail)) code = 'YOUTUBE_UNAVAILABLE'
         else if (/http error 403|403 forbidden|po.?token/i.test(detail)) code = /instagram\.com$/.test(host) ? 'INSTAGRAM_ACCESS_BLOCKED' : /tiktok\.com$/.test(host) ? 'TIKTOK_ACCESS_BLOCKED' : 'YOUTUBE_ACCESS_BLOCKED'
-        rejectPromise(new DownVideoScraperError(`yt-dlp gagal (exit ${exitCode}): ${detail || 'tidak ada detail dari yt-dlp'}`, { code, retryable: false }))
+        rejectPromise(new DoviaScraperError(`yt-dlp gagal (exit ${exitCode}): ${detail || 'tidak ada detail dari yt-dlp'}`, { code, retryable: false }))
         return
       }
 
       try {
         resolvePromise(JSON.parse(stdout.trim()))
       } catch (cause) {
-        rejectPromise(new DownVideoScraperError(`Output JSON yt-dlp tidak valid: ${cause.message}`, { code: 'YTDLP_INVALID_JSON', cause }))
+        rejectPromise(new DoviaScraperError(`Output JSON yt-dlp tidak valid: ${cause.message}`, { code: 'YTDLP_INVALID_JSON', cause }))
       }
     })
   })
@@ -365,13 +365,13 @@ function runYtDlpDownload(command, videoUrl, formatSelector, destination, extens
     }
     const onAbort = () => {
       child?.kill()
-      fail(new DownVideoScraperError('Download dibatalkan.', { code: 'ABORTED' }))
+      fail(new DoviaScraperError('Download dibatalkan.', { code: 'ABORTED' }))
     }
 
     try {
       child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
     } catch (cause) {
-      fail(new DownVideoScraperError(`Tidak dapat menjalankan yt-dlp (${command}): ${cause.message}`, { code: 'YTDLP_NOT_FOUND', cause }))
+      fail(new DoviaScraperError(`Tidak dapat menjalankan yt-dlp (${command}): ${cause.message}`, { code: 'YTDLP_NOT_FOUND', cause }))
       return
     }
     if (options.signal?.aborted) {
@@ -405,14 +405,14 @@ function runYtDlpDownload(command, videoUrl, formatSelector, destination, extens
     })
     child.on('error', (cause) => {
       const code = cause.code === 'ENOENT' ? 'YTDLP_NOT_FOUND' : 'YTDLP_SPAWN_FAILED'
-      fail(new DownVideoScraperError(`Tidak dapat menjalankan yt-dlp (${command}): ${cause.message}`, { code, cause }))
+      fail(new DoviaScraperError(`Tidak dapat menjalankan yt-dlp (${command}): ${cause.message}`, { code, cause }))
     })
     child.on('close', (exitCode) => {
       if (settled) return
       settled = true
       cleanup()
       if (timedOut) {
-        rejectPromise(new DownVideoScraperError(`yt-dlp melewati batas waktu ${timeoutMs} ms.`, { code: 'YTDLP_TIMEOUT', retryable: true }))
+        rejectPromise(new DoviaScraperError(`yt-dlp melewati batas waktu ${timeoutMs} ms.`, { code: 'YTDLP_TIMEOUT', retryable: true }))
       } else if (exitCode !== 0) {
         const detail = stderr.replace(/\s+/g, ' ').trim().slice(-1400) || 'tidak ada detail dari yt-dlp'
         let code = 'YTDLP_DOWNLOAD_FAILED'
@@ -421,7 +421,7 @@ function runYtDlpDownload(command, videoUrl, formatSelector, destination, extens
         else if (/requested format is not available|format is not available/i.test(detail)) code = 'YTDLP_FORMAT_UNAVAILABLE'
         else if (/ffmpeg.*not found|unable to run ffmpeg/i.test(detail)) code = 'FFMPEG_NOT_FOUND'
         else if (/sign in|login required|private video|members.only|rate.?limit|requested content is not available/i.test(detail)) code = /instagram\.com$/.test(host) ? 'INSTAGRAM_LOGIN_REQUIRED' : /tiktok\.com$/.test(host) ? 'TIKTOK_LOGIN_REQUIRED' : 'YOUTUBE_LOGIN_REQUIRED'
-        rejectPromise(new DownVideoScraperError(`yt-dlp gagal mengunduh format ${formatSelector} (exit ${exitCode}): ${detail}`, { code, retryable: false }))
+        rejectPromise(new DoviaScraperError(`yt-dlp gagal mengunduh format ${formatSelector} (exit ${exitCode}): ${detail}`, { code, retryable: false }))
       } else {
         options.onProgress?.({ percent: 100, stage: 'complete' })
         resolvePromise({ stderr: stderr.trim(), formatSelector })
@@ -433,7 +433,7 @@ function runYtDlpDownload(command, videoUrl, formatSelector, destination, extens
 async function downloadWithYtDlp(video, result, destination, extension, options = {}) {
   const formatId = text(video.formatId)
   if (!formatId || !/^[A-Za-z0-9_.-]+$/.test(formatId)) {
-    throw new DownVideoScraperError('ID format media tidak valid untuk yt-dlp.', { code: 'YOUTUBE_FORMAT_ID_INVALID' })
+    throw new DoviaScraperError('ID format media tidak valid untuk yt-dlp.', { code: 'YOUTUBE_FORMAT_ID_INVALID' })
   }
   // Re-extract the URL at download time. Platform media URLs can be short-lived;
   // selecting by format ID avoids reusing an expired direct media URL.
@@ -450,7 +450,7 @@ async function downloadWithYtDlp(video, result, destination, extension, options 
       throw error
     }
   }
-  throw new DownVideoScraperError('yt-dlp tidak ditemukan saat proses download. Jalankan setup-ytdlp.bat.', { code: 'YTDLP_NOT_FOUND', cause: lastNotFound })
+  throw new DoviaScraperError('yt-dlp tidak ditemukan saat proses download. Jalankan setup-ytdlp.bat.', { code: 'YTDLP_NOT_FOUND', cause: lastNotFound })
 }
 
 async function extractWithYtDlp(value, options = {}) {
@@ -466,7 +466,7 @@ async function extractWithYtDlp(value, options = {}) {
       throw error
     }
   }
-  throw new DownVideoScraperError(
+  throw new DoviaScraperError(
     'yt-dlp belum ditemukan. Jalankan setup-ytdlp.bat atau letakkan yt-dlp.exe di folder yang sama dengan aio.js.',
     { code: 'YTDLP_NOT_FOUND', cause: notFound },
   )
@@ -513,7 +513,7 @@ export function platformDataFromYtDlp(info, source) {
   })
   if (!medias.length) {
     const requirement = source === 'tiktok' ? 'MP4 dengan audio + video tanpa watermark' : 'stream video MP4'
-    throw new DownVideoScraperError(`yt-dlp tidak menemukan ${requirement}.`, {
+    throw new DoviaScraperError(`yt-dlp tidak menemukan ${requirement}.`, {
       code: source === 'instagram' ? 'INSTAGRAM_MP4_UNAVAILABLE' : 'TIKTOK_MP4_UNAVAILABLE',
     })
   }
@@ -542,7 +542,7 @@ async function tiktokData(value, options = {}) {
       return await tiktokDataLegacy(value, options)
     } catch (legacyError) {
       const preferred = ytError.code === 'YTDLP_NOT_FOUND' ? legacyError : ytError
-      throw new DownVideoScraperError(`yt-dlp TikTok: ${ytError.message}; extractor bawaan: ${legacyError.message}`, {
+      throw new DoviaScraperError(`yt-dlp TikTok: ${ytError.message}; extractor bawaan: ${legacyError.message}`, {
         code: preferred.code || 'TIKTOK_SCRAPER_FAILED',
         status: preferred.status,
         cause: legacyError,
@@ -561,7 +561,7 @@ async function instagramData(value, options = {}) {
       return await instagramDataLegacy(value, options)
     } catch (legacyError) {
       const preferred = ytError.code === 'YTDLP_NOT_FOUND' ? legacyError : ytError
-      throw new DownVideoScraperError(`yt-dlp Instagram: ${ytError.message}; extractor GraphQL lama: ${legacyError.message}`, {
+      throw new DoviaScraperError(`yt-dlp Instagram: ${ytError.message}; extractor GraphQL lama: ${legacyError.message}`, {
         code: preferred.code || 'INSTAGRAM_SCRAPER_FAILED',
         status: preferred.status,
         cause: legacyError,
@@ -615,7 +615,7 @@ async function youtubeDataWithYtDlp(value, options = {}) {
 
   if (!medias.length) {
     const found = allFormats.length
-    throw new DownVideoScraperError(
+    throw new DoviaScraperError(
       found
         ? 'yt-dlp memperoleh metadata, tetapi tidak menemukan URL HTTP(S) langsung. Video mungkin memakai format stream tersegmentasi atau memerlukan akses tambahan.'
         : 'yt-dlp tidak mengembalikan format media untuk video ini.',
@@ -644,7 +644,7 @@ async function youtubeData(value, options = {}) {
     try {
       return await youtubeDataLegacy(value, options)
     } catch (legacyError) {
-      throw new DownVideoScraperError(
+      throw new DoviaScraperError(
         `${error.message} Extractor YouTube bawaan juga gagal: ${legacyError.message}`,
         { code: 'YTDLP_REQUIRED', cause: legacyError, retryable: false },
       )
@@ -654,7 +654,7 @@ async function youtubeData(value, options = {}) {
 
 async function youtubeDataLegacy(value, options) {
   const c = client(options, 'https://www.youtube.com'), id = urlOf(value).searchParams.get('v') || urlOf(value).pathname.split('/').filter(Boolean).pop()
-  if (!/^[\w-]{11}$/.test(id || '')) throw new DownVideoScraperError('Video ID YouTube tidak valid', { code: 'INVALID_INPUT' })
+  if (!/^[\w-]{11}$/.test(id || '')) throw new DoviaScraperError('Video ID YouTube tidak valid', { code: 'INVALID_INPUT' })
   const html = await request(c, `https://www.youtube.com/watch?v=${id}&hl=en`, 'YouTube', { json: false, page: true, cookies: false })
   const key = html.match(/"INNERTUBE_API_KEY":"([^"]+)"/)?.[1] || 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8', visitor = html.match(/"VISITOR_DATA":"([^"]+)"/)?.[1] || ''
   let player = null
@@ -662,7 +662,7 @@ async function youtubeDataLegacy(value, options) {
     const data = await request(c, `https://www.youtube.com/youtubei/v1/player?key=${key}&prettyPrint=false`, 'YouTube InnerTube', { method: 'POST', body: JSON.stringify({ context: { client: { clientName: name, clientVersion: version, hl: 'en', gl: 'ID', visitorData: visitor, ...extra } }, videoId: id, contentCheckOk: true, racyCheckOk: true }), extra: { 'Content-Type': 'application/json', 'X-YouTube-Client-Name': cid, 'X-YouTube-Client-Version': version, 'User-Agent': ua, Referer: `https://www.youtube.com/watch?v=${id}`, ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}) } })
     if (data.playabilityStatus?.status === 'OK') { player = data; break }
   }
-  if (!player?.streamingData) throw new DownVideoScraperError('Video YouTube tidak tersedia', { code: 'YOUTUBE_UNAVAILABLE' })
+  if (!player?.streamingData) throw new DoviaScraperError('Video YouTube tidak tersedia', { code: 'YOUTUBE_UNAVAILABLE' })
   const muxed = (player.streamingData.formats || []).filter((f) => f.url).map(youtubeFormat)
   const adaptive = (player.streamingData.adaptiveFormats || []).filter((f) => f.url).map(youtubeFormat)
   const audio = adaptive.filter((m) => !m.videoAvailable).sort((a, b) => b.bitrate - a.bitrate)
@@ -670,7 +670,7 @@ async function youtubeDataLegacy(value, options) {
   const selected = [...new Map([...muxed, audio[0], video[0]].filter(Boolean).map((m) => [m.url, m])).values()]
   const verified = []
   for (const media of selected) { try { verified.push(await probe(media, c, 'https://www.youtube.com/')) } catch { continue } }
-  if (!verified.some((m) => m.videoAvailable && m.audioAvailable)) throw new DownVideoScraperError('Format YouTube tidak valid', { code: 'YOUTUBE_MEDIA_UNAVAILABLE' })
+  if (!verified.some((m) => m.videoAvailable && m.audioAvailable)) throw new DoviaScraperError('Format YouTube tidak valid', { code: 'YOUTUBE_MEDIA_UNAVAILABLE' })
   const thumbs = player.videoDetails?.thumbnail?.thumbnails || []
   return { title: text(player.videoDetails?.title), author: text(player.videoDetails?.author), thumbnail: text(thumbs.at(-1)?.url), duration: Number(player.videoDetails?.lengthSeconds) || null, source: 'youtube', sid: null, medias: verified }
 }
@@ -696,7 +696,7 @@ function normalize(data, value, baseUrl, service) {
       directUrl: url, downloadUrl: url, proxyUrl: download?.toString() || null,
     }
   }).filter((m) => m.directUrl)
-  if (!medias.length) throw new DownVideoScraperError('Media tidak ditemukan', { code: 'NO_MEDIA' })
+  if (!medias.length) throw new DoviaScraperError('Media tidak ditemukan', { code: 'NO_MEDIA' })
   const videos = medias.filter((m) => m.videoAvailable).sort((a, b) => b.size - a.size), muxed = videos.filter((m) => m.audioAvailable), only = videos.filter((m) => !m.audioAvailable)
   const thumbnail = text(data.thumbnail)
   return { ok: true, service, originalUrl: value, title: text(data.title) || 'Tanpa judul', author: text(data.author) || null, thumbnail: thumbnail.startsWith('data:') ? null : thumbnail || null, duration: data.duration ?? null, source: text(data.source), count: medias.length, medias, bestVideo: muxed[0] || videos[0] || null, bestVideoOnly: only[0] || null, bestAudio: medias.filter((m) => m.isAudio).sort((a, b) => b.size - a.size)[0] || null }
@@ -705,7 +705,7 @@ async function choose(primary, secondary, service) {
   try { return { data: await primary(), service } } catch (first) {
     log(secondary.client, 'warn', 'primary failed', { code: first.code })
     try { return { data: await secondary.run(), service: 'downvideo' } } catch (second) {
-      const combined = new DownVideoScraperError(
+      const combined = new DoviaScraperError(
         `${first.message}; fallback ${second.code || 'ERROR'}: ${second.message}`,
         { code: first.code || 'SCRAPER_ERROR', status: first.status, cause: second, retryable: Boolean(first.retryable) },
       )
@@ -720,20 +720,20 @@ function isPlatform(url, hosts, path) {
   return hosts.some((h) => value.hostname === h || value.hostname.endsWith(`.${h}`)) && (!path || path.test(value.pathname))
 }
 /**
- * Scrape link video dari DownVideo dengan fallback platform resmi.
+ * Scrape link video untuk Dovia dengan fallback platform resmi.
  * @param {string} videoUrl - URL video
  * @param {{baseUrl?:string,userAgent?:string,retries?:number,requestTimeoutMs?:number,signal?:AbortSignal,logger?:Function}} [options]
  * @returns {Promise<object>}
  */
-export async function downvideoDl(videoUrl, options = {}) {
+export async function doviaDl(videoUrl, options = {}) {
   const c = client(options)
   try {
     const value = await expand(videoUrl, c)
     let picked
-    if (isPlatform(value, ['youtube.com'], /^\/(watch|shorts|live|embed)/) || urlOf(value).hostname === 'youtu.be') picked = await choose(() => youtubeData(value, options), { run: () => downvideoData(value, c), client: c }, 'downvideo-youtube-fallback')
-    else if (isPlatform(value, ['instagram.com', 'instagr.am'], /^\/(p|reel|reels|tv)\//)) picked = await choose(() => instagramData(value, options), { run: () => downvideoData(value, c), client: c }, 'instagram')
+    if (isPlatform(value, ['youtube.com'], /^\/(watch|shorts|live|embed)/) || urlOf(value).hostname === 'youtu.be') picked = await choose(() => youtubeData(value, options), { run: () => legacyFallbackData(value, c), client: c }, 'downvideo-youtube-fallback')
+    else if (isPlatform(value, ['instagram.com', 'instagr.am'], /^\/(p|reel|reels|tv)\//)) picked = await choose(() => instagramData(value, options), { run: () => legacyFallbackData(value, c), client: c }, 'instagram')
     else if (isPlatform(value, ['tiktok.com'], /^\/(@[^/]+\/video\/|v\/|t\/)/)) picked = { data: await tiktokData(value, options), service: 'tiktok' }
-    else picked = { data: await downvideoData(value, c), service: 'downvideo' }
+    else picked = { data: await legacyFallbackData(value, c), service: 'downvideo' }
     return normalize(picked.data, value, c.baseUrl, picked.service)
   } catch (error) {
     const messages = {
@@ -754,9 +754,9 @@ export async function downvideoDl(videoUrl, options = {}) {
       YTDLP_NOT_FOUND: 'yt-dlp belum terpasang. Jalankan setup-ytdlp.bat terlebih dahulu.',
       YTDLP_JS_RUNTIME_ERROR: 'Komponen JavaScript yt-dlp gagal dijalankan. Pastikan Node.js 22+ tersedia di PATH dan internet dapat mengakses npm.',
     }
-    const normalized = error instanceof DownVideoScraperError
+    const normalized = error instanceof DoviaScraperError
       ? error
-      : new DownVideoScraperError(error?.message || 'Terjadi kesalahan yang tidak diketahui.', { cause: error })
+      : new DoviaScraperError(error?.message || 'Terjadi kesalahan yang tidak diketahui.', { cause: error })
     const why = messages[normalized.code] || normalized.message || 'Gagal mengambil media.'
 
     log(c, 'error', 'scrape failed', {
@@ -946,16 +946,16 @@ async function downloadHttpMedia(media, destination, options = {}) {
     response = await fetch(media.directUrl, { method: 'GET', headers, redirect: 'follow', signal })
   } catch (cause) {
     const code = options.signal?.aborted ? 'ABORTED' : cause?.name === 'TimeoutError' ? 'DOWNLOAD_TIMEOUT' : 'DOWNLOAD_NETWORK_ERROR'
-    throw new DownVideoScraperError(`Gagal membuka URL media: ${cause.message}`, { code, cause, retryable: true })
+    throw new DoviaScraperError(`Gagal membuka URL media: ${cause.message}`, { code, cause, retryable: true })
   }
   if (!response.ok || !response.body) {
     const detail = (await response.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 180)
-    throw new DownVideoScraperError(`Download media HTTP ${response.status}${detail ? `: ${detail}` : ''}`, { code: `DOWNLOAD_HTTP_${response.status}`, status: response.status, retryable: [408, 425, 429, 502, 503, 504].includes(response.status) })
+    throw new DoviaScraperError(`Download media HTTP ${response.status}${detail ? `: ${detail}` : ''}`, { code: `DOWNLOAD_HTTP_${response.status}`, status: response.status, retryable: [408, 425, 429, 502, 503, 504].includes(response.status) })
   }
   const contentType = (response.headers.get('content-type') || '').toLowerCase()
   if (contentType.includes('text/html')) {
     await response.body.cancel().catch(() => {})
-    throw new DownVideoScraperError('Server mengembalikan HTML, bukan file media. Link mungkin kedaluwarsa atau membutuhkan akses tambahan.', { code: 'DOWNLOAD_NOT_MEDIA' })
+    throw new DoviaScraperError('Server mengembalikan HTML, bukan file media. Link mungkin kedaluwarsa atau membutuhkan akses tambahan.', { code: 'DOWNLOAD_NOT_MEDIA' })
   }
 
   const total = Number(response.headers.get('content-length')) || Number(media.size) || 0
@@ -977,7 +977,7 @@ async function downloadHttpMedia(media, destination, options = {}) {
     options.onProgress?.({ received, total: total || received, percent: 100 })
     return { bytes: received, contentType }
   } catch (cause) {
-    throw new DownVideoScraperError(`Gagal menyimpan file media: ${cause.message}`, { code: 'DOWNLOAD_WRITE_FAILED', cause })
+    throw new DoviaScraperError(`Gagal menyimpan file media: ${cause.message}`, { code: 'DOWNLOAD_WRITE_FAILED', cause })
   }
 }
 
@@ -1010,12 +1010,12 @@ function runFfmpeg(command, args, options = {}) {
     }
     const onAbort = () => {
       child?.kill()
-      fail(new DownVideoScraperError('Download dibatalkan.', { code: 'ABORTED' }))
+      fail(new DoviaScraperError('Download dibatalkan.', { code: 'ABORTED' }))
     }
     try {
       child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
     } catch (cause) {
-      fail(new DownVideoScraperError(`Tidak dapat menjalankan FFmpeg: ${cause.message}`, { code: 'FFMPEG_NOT_FOUND', cause }))
+      fail(new DoviaScraperError(`Tidak dapat menjalankan FFmpeg: ${cause.message}`, { code: 'FFMPEG_NOT_FOUND', cause }))
       return
     }
     if (options.signal?.aborted) {
@@ -1050,16 +1050,16 @@ function runFfmpeg(command, args, options = {}) {
     })
     child.on('error', (cause) => {
       const code = cause.code === 'ENOENT' ? 'FFMPEG_NOT_FOUND' : 'FFMPEG_SPAWN_FAILED'
-      fail(new DownVideoScraperError(`Tidak dapat menjalankan FFmpeg (${command}): ${cause.message}`, { code, cause }))
+      fail(new DoviaScraperError(`Tidak dapat menjalankan FFmpeg (${command}): ${cause.message}`, { code, cause }))
     })
     child.on('close', (exitCode) => {
       if (settled) return
       settled = true
       cleanup()
       if (timedOut) {
-        rejectPromise(new DownVideoScraperError(`FFmpeg melewati batas waktu ${timeoutMs} ms.`, { code: 'FFMPEG_TIMEOUT', retryable: true }))
+        rejectPromise(new DoviaScraperError(`FFmpeg melewati batas waktu ${timeoutMs} ms.`, { code: 'FFMPEG_TIMEOUT', retryable: true }))
       } else if (exitCode !== 0) {
-        rejectPromise(new DownVideoScraperError(`FFmpeg gagal (exit ${exitCode}): ${stderr.replace(/\s+/g, ' ').trim().slice(-1200) || 'tidak ada detail error'}`, { code: 'FFMPEG_FAILED' }))
+        rejectPromise(new DoviaScraperError(`FFmpeg gagal (exit ${exitCode}): ${stderr.replace(/\s+/g, ' ').trim().slice(-1200) || 'tidak ada detail error'}`, { code: 'FFMPEG_FAILED' }))
       } else {
         resolvePromise({ stderr: stderr.trim() })
       }
@@ -1080,7 +1080,7 @@ async function runFfmpegWithLookup(args, options = {}) {
       throw error
     }
   }
-  throw new DownVideoScraperError('FFmpeg belum ditemukan. Jalankan setup-ytdlp.bat atau instal FFmpeg, lalu buka ulang CMD.', { code: 'FFMPEG_NOT_FOUND', cause: lastNotFound })
+  throw new DoviaScraperError('FFmpeg belum ditemukan. Jalankan setup-ytdlp.bat atau instal FFmpeg, lalu buka ulang CMD.', { code: 'FFMPEG_NOT_FOUND', cause: lastNotFound })
 }
 
 function ffprobeCandidates(options = {}) {
@@ -1117,12 +1117,12 @@ function runFfprobe(command, filePath, options = {}) {
     }
     const onAbort = () => {
       child?.kill()
-      finish(new DownVideoScraperError('Validasi file dibatalkan.', { code: 'ABORTED' }))
+      finish(new DoviaScraperError('Validasi file dibatalkan.', { code: 'ABORTED' }))
     }
     try {
       child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     } catch (cause) {
-      finish(new DownVideoScraperError(`Tidak dapat menjalankan FFprobe (${command}): ${cause.message}`, { code: 'FFPROBE_NOT_FOUND', cause }))
+      finish(new DoviaScraperError(`Tidak dapat menjalankan FFprobe (${command}): ${cause.message}`, { code: 'FFPROBE_NOT_FOUND', cause }))
       return
     }
     if (options.signal?.aborted) { onAbort(); return }
@@ -1140,19 +1140,19 @@ function runFfprobe(command, filePath, options = {}) {
       if (stderrText.length > 32 * 1024) stderrText = stderrText.slice(-32 * 1024)
     })
     child.on('error', (cause) => {
-      finish(new DownVideoScraperError(`Tidak dapat menjalankan FFprobe (${command}): ${cause.message}`, { code: cause.code === 'ENOENT' ? 'FFPROBE_NOT_FOUND' : 'FFPROBE_SPAWN_FAILED', cause }))
+      finish(new DoviaScraperError(`Tidak dapat menjalankan FFprobe (${command}): ${cause.message}`, { code: cause.code === 'ENOENT' ? 'FFPROBE_NOT_FOUND' : 'FFPROBE_SPAWN_FAILED', cause }))
     })
     child.on('close', (exitCode) => {
       if (timedOut) {
-        finish(new DownVideoScraperError(`FFprobe melewati batas waktu ${timeoutMs} ms.`, { code: 'FFPROBE_TIMEOUT' }))
+        finish(new DoviaScraperError(`FFprobe melewati batas waktu ${timeoutMs} ms.`, { code: 'FFPROBE_TIMEOUT' }))
         return
       }
       if (exitCode !== 0) {
-        finish(new DownVideoScraperError(`FFprobe gagal membaca file: ${stderrText.trim().slice(-800) || `exit ${exitCode}`}`, { code: 'FFPROBE_INVALID_OUTPUT' }))
+        finish(new DoviaScraperError(`FFprobe gagal membaca file: ${stderrText.trim().slice(-800) || `exit ${exitCode}`}`, { code: 'FFPROBE_INVALID_OUTPUT' }))
         return
       }
       try { finish(null, JSON.parse(stdoutText)) }
-      catch (cause) { finish(new DownVideoScraperError(`Output FFprobe tidak valid: ${cause.message}`, { code: 'FFPROBE_INVALID_OUTPUT', cause })) }
+      catch (cause) { finish(new DoviaScraperError(`Output FFprobe tidak valid: ${cause.message}`, { code: 'FFPROBE_INVALID_OUTPUT', cause })) }
     })
   })
 }
@@ -1171,10 +1171,10 @@ export async function validateAudioVideoFile(filePath, options = {}) {
     const videoStreams = streams.filter((stream) => stream.codec_type === 'video')
     const audioStreams = streams.filter((stream) => stream.codec_type === 'audio')
     if (!videoStreams.length) {
-      throw new DownVideoScraperError('File hasil download tidak memiliki stream video. File tidak akan ditandai berhasil.', { code: 'OUTPUT_MISSING_VIDEO' })
+      throw new DoviaScraperError('File hasil download tidak memiliki stream video. File tidak akan ditandai berhasil.', { code: 'OUTPUT_MISSING_VIDEO' })
     }
     if (!audioStreams.length) {
-      throw new DownVideoScraperError('File hasil download tidak memiliki stream audio. File tidak akan ditandai berhasil.', { code: 'OUTPUT_MISSING_AUDIO' })
+      throw new DoviaScraperError('File hasil download tidak memiliki stream audio. File tidak akan ditandai berhasil.', { code: 'OUTPUT_MISSING_AUDIO' })
     }
     return {
       verified: true,
@@ -1184,7 +1184,7 @@ export async function validateAudioVideoFile(filePath, options = {}) {
       audioCodec: audioStreams[0].codec_name || null,
     }
   }
-  throw new DownVideoScraperError('FFprobe tidak ditemukan. Instal FFmpeg lengkap (termasuk ffprobe.exe); file tidak akan ditandai berhasil tanpa validasi audio-video.', { code: 'FFPROBE_NOT_FOUND', cause: lastNotFound })
+  throw new DoviaScraperError('FFprobe tidak ditemukan. Instal FFmpeg lengkap (termasuk ffprobe.exe); file tidak akan ditandai berhasil tanpa validasi audio-video.', { code: 'FFPROBE_NOT_FOUND', cause: lastNotFound })
 }
 
 async function downloadWithFfmpeg(video, audio, destination, options = {}) {
@@ -1206,18 +1206,18 @@ async function downloadWithFfmpeg(video, audio, destination, options = {}) {
 }
 
 export async function downloadMedia(result, selectedMedia, options = {}) {
-  if (!result?.ok) throw new DownVideoScraperError('Hasil scraping tidak valid.', { code: 'INVALID_RESULT' })
+  if (!result?.ok) throw new DoviaScraperError('Hasil scraping tidak valid.', { code: 'INVALID_RESULT' })
   const video = typeof selectedMedia === 'number'
     ? result.medias.find((media) => media.index === selectedMedia)
     : selectedMedia
-  if (!video?.videoAvailable || !video.directUrl) throw new DownVideoScraperError('Format video yang dipilih tidak valid.', { code: 'INVALID_FORMAT' })
+  if (!video?.videoAvailable || !video.directUrl) throw new DoviaScraperError('Format video yang dipilih tidak valid.', { code: 'INVALID_FORMAT' })
 
   // Any yt-dlp-backed platform format can be re-resolved at download time.
   // Video-only choices are paired with an MP4-compatible audio rendition if needed.
   const useYtDlp = ['youtube', 'tiktok', 'instagram'].includes(String(result.source || '').toLowerCase()) && Boolean(text(video.formatId))
   const audio = video.audioAvailable ? null : (useYtDlp ? chooseBestAudio(result) : chooseBestAudio(result))
   if (!video.audioAvailable && !audio && !useYtDlp) {
-    throw new DownVideoScraperError('Format ini hanya berisi video, tetapi stream audio terpisah tidak ditemukan.', { code: 'AUDIO_FORMAT_MISSING' })
+    throw new DoviaScraperError('Format ini hanya berisi video, tetapi stream audio terpisah tidak ditemukan.', { code: 'AUDIO_FORMAT_MISSING' })
   }
   const useFfmpeg = !useYtDlp && (Boolean(audio) || needsFfmpeg(video))
   // Matroska is a safe output container for VP9 plus whichever audio codec
@@ -1257,7 +1257,7 @@ export async function downloadMedia(result, selectedMedia, options = {}) {
       const downloaded = await downloadHttpMedia(video, tempPath, { ...options, referer: result.source === 'youtube' ? 'https://www.youtube.com/' : '', onProgress })
       bytesWritten = downloaded.bytes
     }
-    if (!bytesWritten) throw new DownVideoScraperError('File hasil download kosong.', { code: 'EMPTY_DOWNLOAD' })
+    if (!bytesWritten) throw new DoviaScraperError('File hasil download kosong.', { code: 'EMPTY_DOWNLOAD' })
     // A download is not declared successful until FFprobe confirms both streams.
     const streamValidation = await validateAudioVideoFile(tempPath, options)
     await rename(tempPath, destination)
@@ -1289,11 +1289,11 @@ function timestampForFilename(date = new Date()) {
 
 async function saveCliLog({ startedAt, videoUrl, stdout: out, stderr: err, exitCode, failure }) {
   const finishedAt = new Date()
-  const fileName = `downvideo-log-${timestampForFilename(startedAt)}.txt`
+  const fileName = `dovia-log-${timestampForFilename(startedAt)}.txt`
   const filePath = resolve(process.cwd(), fileName)
   const durationMs = finishedAt.getTime() - startedAt.getTime()
   const content = [
-    'DOWNVIDEO SCRAPER - LOG EKSEKUSI v11',
+    'DOVIA MEDIA ENGINE - LOG EKSEKUSI v11',
     '===================================',
     `Mulai       : ${startedAt.toLocaleString()}`,
     `Selesai     : ${finishedAt.toLocaleString()}`,
@@ -1341,7 +1341,7 @@ function describeMedia(media, number) {
 
 function printHelp(write) {
   write([
-    'DownVideo Scraper v12 - Instagram separate audio + MP4 merge',
+    'Dovia Media Engine v12 - Instagram separate audio + MP4 merge',
     '',
     'Pemakaian:',
     '  node aio.js "URL_VIDEO"                 pilih kualitas interaktif',
@@ -1376,7 +1376,7 @@ async function runCli() {
       exitCode = 1
     } else {
       printOut('Memeriksa URL dan mencari format media...')
-      const result = await downvideoDl(parsed.url, {
+      const result = await doviaDl(parsed.url, {
         logger: (entry) => {
           const details = entry.code ? ` (${entry.code})` : ''
           const metadata = { ...entry }
@@ -1394,7 +1394,7 @@ async function runCli() {
         printOut(`Author : ${result.author || '-'}`)
         printOut(`Durasi : ${result.duration ? `${result.duration} detik` : '-'}`)
         printOut(`Sumber : ${result.service}`)
-        if (!choices.length) throw new DownVideoScraperError('Tidak ada pilihan format video.', { code: 'NO_VIDEO_FORMATS' })
+        if (!choices.length) throw new DoviaScraperError('Tidak ada pilihan format video.', { code: 'NO_VIDEO_FORMATS' })
         printOut('\nPilihan kualitas:')
         choices.forEach((media, index) => printOut(describeMedia(media, index + 1)))
 
@@ -1407,7 +1407,7 @@ async function runCli() {
             printOut(`\nMemilih kualitas tertinggi: ${chosen.quality}`)
           } else if (parsed.formatNumber != null) {
             if (!Number.isInteger(parsed.formatNumber) || parsed.formatNumber < 1 || parsed.formatNumber > choices.length) {
-              throw new DownVideoScraperError(`Nomor format harus berada pada rentang 1-${choices.length}.`, { code: 'INVALID_FORMAT_NUMBER' })
+              throw new DoviaScraperError(`Nomor format harus berada pada rentang 1-${choices.length}.`, { code: 'INVALID_FORMAT_NUMBER' })
             }
             chosen = choices[parsed.formatNumber - 1]
           } else if (stdin.isTTY) {
@@ -1419,13 +1419,13 @@ async function runCli() {
               } else {
                 const selectedNumber = Number(answer)
                 if (!Number.isInteger(selectedNumber) || selectedNumber < 1 || selectedNumber > choices.length) {
-                  throw new DownVideoScraperError(`Pilihan tidak valid. Masukkan angka 1-${choices.length}.`, { code: 'INVALID_FORMAT_NUMBER' })
+                  throw new DoviaScraperError(`Pilihan tidak valid. Masukkan angka 1-${choices.length}.`, { code: 'INVALID_FORMAT_NUMBER' })
                 }
                 chosen = choices[selectedNumber - 1]
               }
             } finally { rl.close() }
           } else {
-            throw new DownVideoScraperError('Terminal tidak interaktif. Gunakan --best atau --format N.', { code: 'INTERACTIVE_SELECTION_REQUIRED' })
+            throw new DoviaScraperError('Terminal tidak interaktif. Gunakan --best atau --format N.', { code: 'INTERACTIVE_SELECTION_REQUIRED' })
           }
 
           if (chosen) {
