@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { commitDownloadedFile } from '../aio.js'
+import { cleanupDownloadArtifacts } from '../temp-cleanup.js'
 
 async function createTempOutputDir(t) {
   const directory = await mkdtemp(join(tmpdir(), 'dovia-file-commit-'))
@@ -50,4 +51,38 @@ test('concurrent downloads with the same title receive different final paths', a
     assert.rejects(readFile(firstTempPath), { code: 'ENOENT' }),
     assert.rejects(readFile(secondTempPath), { code: 'ENOENT' }),
   ])
+})
+
+
+test('download cleanup removes yt-dlp sidecars and intermediates for one unique job only', async (t) => {
+  const outputDir = await createTempOutputDir(t)
+  const uuid = '123e4567-e89b-42d3-a456-426614174000'
+  const otherUuid = '123e4567-e89b-42d3-a456-426614174001'
+  const tempPath = join(outputDir, `.sample.part-${uuid}.mp4`)
+  const tempStem = tempPath.slice(0, -'.mp4'.length)
+  const relatedArtifacts = [
+    tempPath,
+    `${tempPath}.part`,
+    `${tempPath}.ytdl`,
+    `${tempPath}.part-Frag0`,
+    `${tempStem}.f137.mp4`,
+    `${tempStem}.f140.m4a.part`,
+  ]
+  const unrelatedTemp = join(outputDir, `.sample.part-${otherUuid}.mp4`)
+  const completedPath = join(outputDir, 'sample.mp4')
+
+  await Promise.all([
+    ...relatedArtifacts.map((path) => writeFile(path, 'temporary data')),
+    writeFile(unrelatedTemp, 'another job'),
+    writeFile(completedPath, 'completed download'),
+  ])
+
+  const report = await cleanupDownloadArtifacts(tempPath)
+  assert.deepEqual(report, { removed: relatedArtifacts.length, failed: 0 })
+
+  for (const path of relatedArtifacts) {
+    await assert.rejects(readFile(path), { code: 'ENOENT' })
+  }
+  assert.equal(await readFile(unrelatedTemp, 'utf8'), 'another job')
+  assert.equal(await readFile(completedPath, 'utf8'), 'completed download')
 })

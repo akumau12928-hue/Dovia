@@ -5,9 +5,12 @@ import { mkdir, rm } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { doviaDl, getVideoChoices, downloadMedia } from './aio.js'
+import { cleanupStaleTemporaryFiles } from './temp-cleanup.js'
 
 const ROOT_DIR = fileURLToPath(new URL('.', import.meta.url))
 const DEFAULT_DOWNLOAD_DIR = resolve(ROOT_DIR, 'downloads')
+const DEFAULT_TEMP_FILE_TTL_MS = 24 * 60 * 60 * 1000
+const TEMP_FILE_CLEANUP_INTERVAL_MS = 60 * 60 * 1000
 const PUBLIC_DIR = resolve(ROOT_DIR, 'public')
 const APP_VERSION = '1.0.0'
 
@@ -248,6 +251,7 @@ export function createApp({
   maxConcurrentInspections = envInt('MAX_CONCURRENT_INSPECTIONS', 2, 1, 5),
   inspectTtlMs = envInt('INSPECT_TTL_MINUTES', 20, 1, 120) * 60_000,
   fileTtlMs = envInt('DOWNLOAD_TTL_MINUTES', 30, 5, 240) * 60_000,
+  tempFileTtlMs = DEFAULT_TEMP_FILE_TTL_MS,
 } = {}) {
   const app = express()
   const inspections = new Map()
@@ -564,6 +568,34 @@ export function createApp({
     res.status(status).json({ error: { code, message } })
   })
 
+  let temporaryCleanupInFlight = null
+  const runTemporaryCleanup = () => {
+    if (temporaryCleanupInFlight) return temporaryCleanupInFlight
+    temporaryCleanupInFlight = cleanupStaleTemporaryFiles(downloadDir, { maxAgeMs: tempFileTtlMs })
+      .then((report) => {
+        if (report.removed > 0) {
+          console.info(`[Dovia:temp-cleanup] Menghapus ${report.removed} file sementara kedaluwarsa.`)
+        }
+        if (report.failed > 0) {
+          console.warn(`[Dovia:temp-cleanup] ${report.failed} file sementara tidak dapat dihapus.`)
+        }
+        return report
+      })
+      .catch((error) => {
+        console.warn('[Dovia:temp-cleanup] Pembersihan file sementara gagal:', error?.message || error)
+        return null
+      })
+      .finally(() => {
+        temporaryCleanupInFlight = null
+      })
+    return temporaryCleanupInFlight
+  }
+
+  // Run once at startup to recover files left behind by a previous crash,
+  // then repeat hourly. The matcher only targets Dovia's unique temp names.
+  const temporaryCleanupReady = runTemporaryCleanup()
+  const temporaryCleanupTimer = setInterval(() => { void runTemporaryCleanup() }, TEMP_FILE_CLEANUP_INTERVAL_MS).unref()
+
   const cleanupTimer = setInterval(async () => {
     const now = Date.now()
     for (const [id, inspection] of inspections) if (inspection.expiresAt <= now) inspections.delete(id)
@@ -576,8 +608,11 @@ export function createApp({
     }
   }, 60_000).unref()
 
+  app.locals.ready = temporaryCleanupReady
+  app.locals.cleanupTemporaryFiles = runTemporaryCleanup
   app.locals.close = () => {
     clearInterval(cleanupTimer)
+    clearInterval(temporaryCleanupTimer)
     apiLimiter.close()
     inspectLimiter.close()
     downloadLimiter.close()
@@ -619,11 +654,12 @@ export async function startServer() {
   }
 
   const app = createApp({ accessKey })
+  await app.locals.ready
   const server = app.listen(port, host, () => {
     console.log(`Dovia Web v${APP_VERSION} berjalan di http://${host}:${port}`)
     console.log(`Mode akses: ${accessKey ? 'Access key aktif' : 'Lokal tanpa access key'}`)
     console.log('Website: GET / | API: GET /api/health | POST /api/inspect | POST /api/download | GET/DELETE /api/jobs/:id')
-    console.log('Mesin downloader: aio.js v12 (tidak dimodifikasi)')
+    console.log('Mesin downloader: aio.js')
   })
   const shutdown = () => {
     console.log('\nMenutup Dovia API...')

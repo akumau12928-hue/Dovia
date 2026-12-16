@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node server.js",
     "start:cli": "node aio.js",
-    "check": "node --check server.js && node --check aio.js && node --check public/app.js",
+    "check": "node --check server.js && node --check aio.js && node --check public/app.js && node --check public/polling.js && node --check temp-cleanup.js",
     "test": "node --test"
   },
   "dependencies": {

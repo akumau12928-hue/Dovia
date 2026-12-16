@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -192,4 +192,33 @@ test('API cancels an inspection when the client disconnects', async (t) => {
   controller.abort()
   await assert.rejects(request)
   await aborted
+})
+
+
+test('API startup removes only stale Dovia temporary files', async (t) => {
+  const tempRoot = await mkdtemp(join(tmpdir(), 'dovia-startup-cleanup-test-'))
+  const downloadDir = join(tempRoot, 'downloads')
+  await mkdir(downloadDir, { recursive: true })
+
+  const stalePath = join(downloadDir, '.stale.part-123e4567-e89b-42d3-a456-426614174000.mp4.part')
+  const completedPath = join(downloadDir, 'completed-video.mp4')
+  const freshPath = join(downloadDir, '.fresh.part-123e4567-e89b-42d3-a456-426614174000.mp4')
+  await Promise.all([
+    writeFile(stalePath, 'stale partial'),
+    writeFile(completedPath, 'completed download'),
+    writeFile(freshPath, 'fresh partial'),
+  ])
+  const oldTime = new Date(Date.now() - 5_000)
+  await utimes(stalePath, oldTime, oldTime)
+
+  const app = createApp({ downloadDir, tempFileTtlMs: 1_000 })
+  t.after(async () => {
+    app.locals.close()
+    await rm(tempRoot, { recursive: true, force: true })
+  })
+
+  await app.locals.ready
+  await assert.rejects(readFile(stalePath), { code: 'ENOENT' })
+  assert.equal(await readFile(completedPath, 'utf8'), 'completed download')
+  assert.equal(await readFile(freshPath, 'utf8'), 'fresh partial')
 })

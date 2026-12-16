@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline/promises'
+import { cleanupDownloadArtifacts } from './temp-cleanup.js'
 import { stdin, stdout } from 'node:process'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -1352,10 +1353,10 @@ export async function downloadMedia(result, selectedMedia, options = {}) {
       usedYtDlp: useYtDlp,
       usedFfmpeg: useFfmpeg || (useYtDlp && (!video.audioAvailable || Boolean(audio) || needsFfmpeg(video))),
     }
-  } catch (error) {
-    await rm(tempPath, { force: true }).catch(() => {})
-    await rm(`${tempPath}.part`, { force: true }).catch(() => {})
-    throw error
+  } finally {
+    // Remove yt-dlp sidecars/fragment files as well as the main temporary MP4
+    // after both successful and failed downloads.
+    await cleanupDownloadArtifacts(tempPath)
   }
 }
 
