@@ -5,7 +5,7 @@ cd /d "%~dp0"
 set "YTDLP_URL=https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
 
 echo ===============================================
-echo  DownVid v1.0 - Setup yt-dlp + FFmpeg + FFprobe
+echo  DownVIA v1.0 - Setup yt-dlp + FFmpeg + FFprobe
 echo ===============================================
 echo.
 
@@ -97,7 +97,7 @@ if not errorlevel 1 goto :ffprobe_ok
 if exist "ffprobe.exe" goto :ffprobe_local
 
 echo PERINGATAN: ffprobe.exe belum ditemukan.
-echo DownVideo v11 memerlukan FFprobe agar file tidak dinyatakan berhasil
+echo DownVIA v11 memerlukan FFprobe agar file tidak dinyatakan berhasil
 echo sebelum dipastikan memiliki stream video DAN audio.
 echo Instal paket FFmpeg lengkap, pastikan ffprobe.exe ada di PATH,
 echo atau letakkan ffprobe.exe di folder project ini.
