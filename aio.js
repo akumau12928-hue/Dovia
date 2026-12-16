@@ -93,6 +93,27 @@ function headers(c, { text = false, page = false, cookies = true, extra = {} } =
     ...(cookie ? { Cookie: cookie } : {}), ...extra,
   }
 }
+function clientRequestSignal(c) {
+  const timeoutSignal = AbortSignal.timeout(c.timeout)
+  return {
+    signal: c.signal ? AbortSignal.any([c.signal, timeoutSignal]) : timeoutSignal,
+    timeoutSignal,
+  }
+}
+async function fetchWithClientTimeout(c, value, init, label) {
+  const { signal, timeoutSignal } = clientRequestSignal(c)
+  try {
+    return await fetch(value, { ...init, signal })
+  } catch (cause) {
+    if (c.signal?.aborted) {
+      throw new DoviaScraperError(`${label} dibatalkan`, { code: 'ABORTED', cause })
+    }
+    if (timeoutSignal.aborted || cause?.name === 'TimeoutError') {
+      throw new DoviaScraperError(`${label}: waktu permintaan habis`, { code: 'REQUEST_TIMEOUT', cause, retryable: true })
+    }
+    throw new DoviaScraperError(`${label}: ${cause?.message || 'koneksi gagal'}`, { code: 'NETWORK_ERROR', cause, retryable: true })
+  }
+}
 async function request(c, value, label, { json = true, page = false, cookies = true, method = 'GET', body, extra = {} } = {}) {
   const url = urlOf(value)
   for (let attempt = 0; attempt <= c.retries; attempt += 1) {
@@ -122,7 +143,10 @@ async function expand(value, c) {
   const url = urlOf(value), host = url.hostname
   const short = ['vt.tiktok.com', 'vm.tiktok.com', 'instagr.am'].includes(host) || (host === 'www.tiktok.com' && url.pathname.startsWith('/t/'))
   if (!short) return url.toString()
-  const response = await fetch(url, { redirect: 'follow', headers: { Accept: 'text/html', 'User-Agent': PHONE_UA } })
+  const response = await fetchWithClientTimeout(c, url, {
+    redirect: 'follow',
+    headers: { Accept: 'text/html', 'User-Agent': PHONE_UA },
+  }, 'Pemeriksaan short link')
   c.jar.save(response, url)
   await response.body?.cancel()
   if (!response.ok) throw new DoviaScraperError(`Short link HTTP ${response.status}`, { code: `HTTP_${response.status}` })
@@ -130,7 +154,10 @@ async function expand(value, c) {
 }
 async function probe(media, c, referer) {
   const url = urlOf(media.url), cookie = c.jar.header(url)
-  const response = await fetch(url, { redirect: 'follow', headers: { ...(media.requestHeaders || {}), Accept: '*/*', Range: 'bytes=0-0', Referer: referer, 'User-Agent': c.userAgent, ...(cookie ? { Cookie: cookie } : {}) } })
+  const response = await fetchWithClientTimeout(c, url, {
+    redirect: 'follow',
+    headers: { ...(media.requestHeaders || {}), Accept: '*/*', Range: 'bytes=0-0', Referer: referer, 'User-Agent': c.userAgent, ...(cookie ? { Cookie: cookie } : {}) },
+  }, 'Verifikasi media')
   c.jar.save(response, url)
   const type = (response.headers.get('content-type') || '').toLowerCase(), size = Number(response.headers.get('content-range')?.match(/\/(\d+)$/)?.[1]) || media.size || 0
   await response.body?.cancel()
@@ -154,7 +181,7 @@ async function legacyFallbackData(value, c) {
 async function tiktokDataLegacy(value, options) {
   const c = client(options, 'https://www.tiktok.com', PHONE_UA), pageUrl = urlOf(value)
   pageUrl.search = ''
-  let item = null, verified = []
+  let item = null, verified = [], lastProbeError = null
   for (let attempt = 0; attempt < Math.min(c.retries + 3, 6) && !item?.video; attempt += 1) {
     pageUrl.searchParams.set('lang', 'en'); pageUrl.searchParams.set('_region', 'US'); pageUrl.searchParams.set('_ts', Date.now())
     const html = await request(c, pageUrl, 'TikTok', { json: false, page: true, cookies: false })
@@ -165,17 +192,17 @@ async function tiktokDataLegacy(value, options) {
       const versions = [...(item.video.bitrateInfo || []).map((v) => [v.PlayAddr?.Url, v.gear_name || 'playback']), [item.video.playAddr, 'playback']]
       const unique = [...new Map(versions.filter(([u]) => u).map((v) => [v[0], v])).values()]
       verified = []
-      for (const [mediaUrl, quality] of unique) { try { verified.push(await probe({ url: mediaUrl, quality, size: 0, formattedSize: '' }, c, 'https://www.tiktok.com/')) } catch { continue } }
+      for (const [mediaUrl, quality] of unique) { try { verified.push(await probe({ url: mediaUrl, quality, size: 0, formattedSize: '' }, c, 'https://www.tiktok.com/')) } catch (error) { if (c.signal?.aborted || error?.code === 'ABORTED') throw error; if (['REQUEST_TIMEOUT', 'NETWORK_ERROR'].includes(error?.code)) lastProbeError = error; continue } }
     }
     if (attempt + 1 < Math.min(c.retries + 3, 6)) await wait(300 + attempt * 200, c.signal)
   }
-  if (!verified.length) throw new DoviaScraperError('Media TikTok tidak tersedia', { code: 'TIKTOK_MEDIA_UNAVAILABLE' })
+  if (!verified.length) { if (lastProbeError) throw lastProbeError; throw new DoviaScraperError('Media TikTok tidak tersedia', { code: 'TIKTOK_MEDIA_UNAVAILABLE' }) }
   return { title: text(item.desc) || 'TikTok', author: text(item.author?.uniqueId), thumbnail: text(item.video.cover), duration: Number(item.video.duration) || null, source: 'tiktok', sid: null, medias: verified.map((m) => ({ ...m, extension: 'mp4', videoAvailable: true, audioAvailable: true })) }
 }
 async function instagramDataLegacy(value, options) {
   const c = client(options, 'https://www.instagram.com'), code = urlOf(value).pathname.match(/\/(?:p|reel|reels|tv)\/([^/?]+)/i)?.[1]
   if (!code) throw new DoviaScraperError('Shortcode Instagram tidak ditemukan', { code: 'INVALID_INPUT' })
-  let item = null
+  let item = null, lastProbeError = null
   for (let attempt = 0; attempt < Math.min(c.retries + 2, 5) && !item; attempt += 1) {
     await request(c, `${c.baseUrl}/`, 'Instagram CSRF', { json: false, page: true, cookies: false })
     const csrf = c.jar.value('csrftoken')
@@ -187,8 +214,8 @@ async function instagramDataLegacy(value, options) {
   if (!item) throw new DoviaScraperError('Media Instagram tidak publik', { code: 'INSTAGRAM_DATA_MISSING' })
   const unique = [...new Map((item.video_versions || []).filter((v) => v.url).map((v) => [v.url, { url: v.url, quality: `${v.width || ''}x${v.height || ''}`, size: 0, formattedSize: '' }])).values()]
   const verified = []
-  for (const media of unique) { try { verified.push(await probe(media, c, 'https://www.instagram.com/')) } catch { continue } }
-  if (!verified.length) throw new DoviaScraperError('Media Instagram tidak valid', { code: 'INSTAGRAM_MEDIA_UNAVAILABLE' })
+  for (const media of unique) { try { verified.push(await probe(media, c, 'https://www.instagram.com/')) } catch (error) { if (c.signal?.aborted || error?.code === 'ABORTED') throw error; if (['REQUEST_TIMEOUT', 'NETWORK_ERROR'].includes(error?.code)) lastProbeError = error; continue } }
+  if (!verified.length) { if (lastProbeError) throw lastProbeError; throw new DoviaScraperError('Media Instagram tidak valid', { code: 'INSTAGRAM_MEDIA_UNAVAILABLE' }) }
   return { title: text(item.caption?.text) || `Instagram ${code}`, author: text(item.user?.username), thumbnail: text(item.image_versions2?.candidates?.[0]?.url), duration: Number(item.video_duration) || null, source: 'instagram', sid: null, medias: verified.map((m) => ({ ...m, extension: 'mp4', videoAvailable: true, audioAvailable: true })) }
 }
 function youtubeFormat(f) {
@@ -258,6 +285,12 @@ function runYtDlpCommand(command, videoUrl, options = {}) {
       return
     }
 
+    // Attach the spawn-error handler before a pre-aborted signal can kill the child.
+    child.on('error', (cause) => {
+      const code = cause.code === 'ENOENT' ? 'YTDLP_NOT_FOUND' : 'YTDLP_SPAWN_FAILED'
+      finishError(new DoviaScraperError(`Tidak dapat menjalankan yt-dlp (${command}): ${cause.message}`, { code, cause }))
+    })
+
     if (options.signal?.aborted) {
       onAbort()
       return
@@ -284,10 +317,6 @@ function runYtDlpCommand(command, videoUrl, options = {}) {
       if (Buffer.byteLength(stderr, 'utf8') < 128 * 1024) stderr += chunk
     })
 
-    child.on('error', (cause) => {
-      const code = cause.code === 'ENOENT' ? 'YTDLP_NOT_FOUND' : 'YTDLP_SPAWN_FAILED'
-      finishError(new DoviaScraperError(`Tidak dapat menjalankan yt-dlp (${command}): ${cause.message}`, { code, cause }))
-    })
     child.on('close', (exitCode) => {
       if (settled) return
       if (timer) clearTimeout(timer)
@@ -374,6 +403,12 @@ function runYtDlpDownload(command, videoUrl, formatSelector, destination, extens
       fail(new DoviaScraperError(`Tidak dapat menjalankan yt-dlp (${command}): ${cause.message}`, { code: 'YTDLP_NOT_FOUND', cause }))
       return
     }
+    // Attach the spawn-error handler before a pre-aborted signal can kill the child.
+    child.on('error', (cause) => {
+      const code = cause.code === 'ENOENT' ? 'YTDLP_NOT_FOUND' : 'YTDLP_SPAWN_FAILED'
+      fail(new DoviaScraperError(`Tidak dapat menjalankan yt-dlp (${command}): ${cause.message}`, { code, cause }))
+    })
+
     if (options.signal?.aborted) {
       onAbort()
       return
@@ -402,10 +437,6 @@ function runYtDlpDownload(command, videoUrl, formatSelector, destination, extens
           options.onProgress?.({ stage: 'merge', message: line.trim() })
         }
       }
-    })
-    child.on('error', (cause) => {
-      const code = cause.code === 'ENOENT' ? 'YTDLP_NOT_FOUND' : 'YTDLP_SPAWN_FAILED'
-      fail(new DoviaScraperError(`Tidak dapat menjalankan yt-dlp (${command}): ${cause.message}`, { code, cause }))
     })
     child.on('close', (exitCode) => {
       if (settled) return
@@ -537,10 +568,16 @@ async function tiktokData(value, options = {}) {
   try {
     return await platformDataWithYtDlp(value, options, 'tiktok')
   } catch (ytError) {
+    if (options.signal?.aborted || ytError?.code === 'ABORTED') throw ytError
     try {
       // Compatibility fallback uses playback URLs only; downloadAddr is intentionally excluded.
       return await tiktokDataLegacy(value, options)
     } catch (legacyError) {
+      // A timeout, network failure, or caller cancellation from the fallback is
+      // more actionable than the earlier yt-dlp failure. Preserve that code so
+      // the caller can retry or stop the inspection correctly.
+      if (options.signal?.aborted || legacyError?.code === 'ABORTED') throw legacyError
+      if (['REQUEST_TIMEOUT', 'NETWORK_ERROR'].includes(legacyError?.code)) throw legacyError
       const preferred = ytError.code === 'YTDLP_NOT_FOUND' ? legacyError : ytError
       throw new DoviaScraperError(`yt-dlp TikTok: ${ytError.message}; extractor bawaan: ${legacyError.message}`, {
         code: preferred.code || 'TIKTOK_SCRAPER_FAILED',
@@ -557,9 +594,14 @@ async function instagramData(value, options = {}) {
     // Prefer yt-dlp's maintained Instagram extractor over the retired hard-coded GraphQL doc_id.
     return await platformDataWithYtDlp(value, options, 'instagram')
   } catch (ytError) {
+    if (options.signal?.aborted || ytError?.code === 'ABORTED') throw ytError
     try {
       return await instagramDataLegacy(value, options)
     } catch (legacyError) {
+      // Preserve actionable failures from the compatibility extractor instead
+      // of masking them with the preceding yt-dlp error.
+      if (options.signal?.aborted || legacyError?.code === 'ABORTED') throw legacyError
+      if (['REQUEST_TIMEOUT', 'NETWORK_ERROR'].includes(legacyError?.code)) throw legacyError
       const preferred = ytError.code === 'YTDLP_NOT_FOUND' ? legacyError : ytError
       throw new DoviaScraperError(`yt-dlp Instagram: ${ytError.message}; extractor GraphQL lama: ${legacyError.message}`, {
         code: preferred.code || 'INSTAGRAM_SCRAPER_FAILED',
@@ -639,11 +681,14 @@ async function youtubeData(value, options = {}) {
   try {
     return await youtubeDataWithYtDlp(value, options)
   } catch (error) {
+    if (options.signal?.aborted || error?.code === 'ABORTED') throw error
     // Keep the original extractor as a compatibility fallback when yt-dlp is not installed.
     if (error.code !== 'YTDLP_NOT_FOUND') throw error
     try {
       return await youtubeDataLegacy(value, options)
     } catch (legacyError) {
+      if (options.signal?.aborted || legacyError?.code === 'ABORTED') throw legacyError
+      if (['REQUEST_TIMEOUT', 'NETWORK_ERROR'].includes(legacyError?.code)) throw legacyError
       throw new DoviaScraperError(
         `${error.message} Extractor YouTube bawaan juga gagal: ${legacyError.message}`,
         { code: 'YTDLP_REQUIRED', cause: legacyError, retryable: false },
@@ -669,8 +714,9 @@ async function youtubeDataLegacy(value, options) {
   const video = adaptive.filter((m) => m.videoAvailable && !m.audioAvailable).sort((a, b) => b.size - a.size)
   const selected = [...new Map([...muxed, audio[0], video[0]].filter(Boolean).map((m) => [m.url, m])).values()]
   const verified = []
-  for (const media of selected) { try { verified.push(await probe(media, c, 'https://www.youtube.com/')) } catch { continue } }
-  if (!verified.some((m) => m.videoAvailable && m.audioAvailable)) throw new DoviaScraperError('Format YouTube tidak valid', { code: 'YOUTUBE_MEDIA_UNAVAILABLE' })
+  let lastProbeError = null
+  for (const media of selected) { try { verified.push(await probe(media, c, 'https://www.youtube.com/')) } catch (error) { if (c.signal?.aborted || error?.code === 'ABORTED') throw error; if (['REQUEST_TIMEOUT', 'NETWORK_ERROR'].includes(error?.code)) lastProbeError = error; continue } }
+  if (!verified.some((m) => m.videoAvailable && m.audioAvailable)) { if (lastProbeError) throw lastProbeError; throw new DoviaScraperError('Format YouTube tidak valid', { code: 'YOUTUBE_MEDIA_UNAVAILABLE' }) }
   const thumbs = player.videoDetails?.thumbnail?.thumbnails || []
   return { title: text(player.videoDetails?.title), author: text(player.videoDetails?.author), thumbnail: text(thumbs.at(-1)?.url), duration: Number(player.videoDetails?.lengthSeconds) || null, source: 'youtube', sid: null, medias: verified }
 }

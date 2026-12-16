@@ -294,6 +294,13 @@ export function createApp({
   })
 
   app.post('/api/inspect', requireKey, inspectLimiter, async (req, res, next) => {
+    const inspectionController = new AbortController()
+    const abortInspectionIfDisconnected = () => {
+      if (!res.writableEnded && !inspectionController.signal.aborted) inspectionController.abort()
+    }
+    req.once('aborted', abortInspectionIfDisconnected)
+    res.once('close', abortInspectionIfDisconnected)
+
     try {
       const { url, platform } = validateSupportedVideoUrl(req.body?.url)
       if (activeInspections >= maxConcurrentInspections) {
@@ -306,6 +313,7 @@ export function createApp({
         result = await scraper(url, {
           requestTimeoutMs: 60_000,
           retries: 1,
+          signal: inspectionController.signal,
           logger: (entry) => {
             // Never log media URLs, request headers, or cookies.
             const level = ['error', 'warn'].includes(entry?.level) ? entry.level : 'info'
@@ -315,6 +323,9 @@ export function createApp({
       } finally {
         activeInspections -= 1
       }
+
+      // The browser may have closed the connection while the inspection was running.
+      if (inspectionController.signal.aborted || res.destroyed) return
 
       if (!result?.ok) {
         return res.status(422).json({
@@ -357,7 +368,10 @@ export function createApp({
         expiresAt: new Date(Date.now() + inspectTtlMs).toISOString(),
       })
     } catch (error) {
-      next(error)
+      if (!inspectionController.signal.aborted && !res.destroyed) next(error)
+    } finally {
+      req.off('aborted', abortInspectionIfDisconnected)
+      res.off('close', abortInspectionIfDisconnected)
     }
   })
 

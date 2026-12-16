@@ -28,16 +28,19 @@ test('API inspects, queues, reports progress, and serves a validated MP4 file', 
   const app = createApp({
     accessKey: ACCESS_KEY,
     downloadDir,
-    scraper: async (url) => ({
-      ok: true,
-      source: 'youtube',
-      title: 'Demo video',
-      author: 'Demo author',
-      thumbnail: 'https://i.ytimg.com/vi/abc123/hqdefault.jpg',
-      duration: 60,
-      originalUrl: url,
-      medias: [{ index: 0, quality: '720p', extension: 'mp4', directUrl: 'https://media.invalid/private', videoAvailable: true, audioAvailable: true, height: 720, vcodec: 'avc1' }],
-    }),
+    scraper: async (url, options) => {
+      assert.ok(options.signal instanceof AbortSignal, 'inspection should receive an AbortSignal')
+      return {
+        ok: true,
+        source: 'youtube',
+        title: 'Demo video',
+        author: 'Demo author',
+        thumbnail: 'https://i.ytimg.com/vi/abc123/hqdefault.jpg',
+        duration: 60,
+        originalUrl: url,
+        medias: [{ index: 0, quality: '720p', extension: 'mp4', directUrl: 'https://media.invalid/private', videoAvailable: true, audioAvailable: true, height: 720, vcodec: 'avc1' }],
+      }
+    },
     choicesBuilder: (result) => result.medias,
     downloader: async (_result, _media, options) => {
       await mkdir(options.outputDir, { recursive: true })
@@ -138,4 +141,49 @@ test('API inspects, queues, reports progress, and serves a validated MP4 file', 
   assert.equal(existsSync(generatedDownloadPath), false, 'temporary MP4 should be removed after a complete response')
   const reusedToken = await fetch(`${baseUrl}${tokenPayload.url}`)
   assert.equal(reusedToken.status, 404)
+})
+
+
+test('API cancels an inspection when the client disconnects', async (t) => {
+  let startedResolve
+  let abortedResolve
+  const started = new Promise((resolve) => { startedResolve = resolve })
+  const aborted = new Promise((resolve) => { abortedResolve = resolve })
+
+  const app = createApp({
+    accessKey: ACCESS_KEY,
+    scraper: async (_url, { signal }) => {
+      startedResolve()
+      await new Promise((resolve) => {
+        const onAbort = () => {
+          abortedResolve()
+          resolve()
+        }
+        if (signal.aborted) onAbort()
+        else signal.addEventListener('abort', onAbort, { once: true })
+      })
+      return { ok: false, code: 'ABORTED', why: 'Inspection cancelled.' }
+    },
+  })
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise((resolve) => server.once('listening', resolve))
+  const baseUrl = `http://127.0.0.1:${server.address().port}`
+  const controller = new AbortController()
+
+  t.after(async () => {
+    app.locals.close()
+    await new Promise((resolve) => server.close(resolve))
+  })
+
+  const request = fetch(`${baseUrl}/api/inspect`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-dovia-key': ACCESS_KEY },
+    body: JSON.stringify({ url: 'https://www.youtube.com/watch?v=abc123' }),
+    signal: controller.signal,
+  })
+
+  await started
+  controller.abort()
+  await assert.rejects(request)
+  await aborted
 })
