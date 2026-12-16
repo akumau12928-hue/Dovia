@@ -1,3 +1,5 @@
+import { getPollingRetryDelay, isPollingRetryableError, isActiveJob } from './polling.js'
+
 const $ = (selector) => document.querySelector(selector)
 const state = {
   health: null,
@@ -5,6 +7,9 @@ const state = {
   inspection: null,
   job: null,
   pollTimer: null,
+  pollGeneration: 0,
+  pollFailures: 0,
+  pollController: null,
   isInspecting: false,
   isStartingDownload: false,
   isCancelling: false,
@@ -163,6 +168,22 @@ function renderInspection(data) {
 function clearJobPolling() {
   if (state.pollTimer) clearTimeout(state.pollTimer)
   state.pollTimer = null
+  if (state.pollController) {
+    state.pollController.abort()
+    state.pollController = null
+  }
+  // Invalidate any in-flight request so an old response cannot overwrite a newer job.
+  state.pollGeneration += 1
+}
+
+function scheduleJobPoll(jobId, delay, generation = state.pollGeneration) {
+  if (generation !== state.pollGeneration || state.job?.id !== jobId) return
+  if (state.pollTimer) clearTimeout(state.pollTimer)
+  state.pollTimer = setTimeout(() => {
+    state.pollTimer = null
+    if (generation !== state.pollGeneration || state.job?.id !== jobId) return
+    void pollJob(jobId)
+  }, delay)
 }
 
 function clearDownloadTimers() {
@@ -277,14 +298,45 @@ async function startAutomaticDownload(job) {
 
 async function pollJob(jobId) {
   clearJobPolling()
+  const generation = state.pollGeneration
+  const controller = new AbortController()
+  state.pollController = controller
+  const timeoutId = setTimeout(() => {
+    controller.abort(new DOMException('Permintaan status melewati batas waktu.', 'TimeoutError'))
+  }, 10_000)
+
   try {
-    const job = await apiRequest(`/api/jobs/${encodeURIComponent(jobId)}`)
+    const job = await apiRequest(`/api/jobs/${encodeURIComponent(jobId)}`, { signal: controller.signal })
+    if (generation !== state.pollGeneration || state.job?.id !== jobId) return
+
+    state.pollFailures = 0
     renderJob(job)
-    if (['queued', 'running'].includes(job.status)) {
-      state.pollTimer = setTimeout(() => pollJob(jobId), 1100)
-    }
+    if (isActiveJob(job)) scheduleJobPoll(jobId, 1100, generation)
   } catch (error) {
-    showNotice(error.message, 'error')
+    if (generation !== state.pollGeneration || state.job?.id !== jobId) return
+
+    if (isPollingRetryableError(error)) {
+      const delay = getPollingRetryDelay(state.pollFailures)
+      state.pollFailures += 1
+      el.progressDetails.textContent = `Koneksi terganggu · mencoba lagi dalam ${Math.ceil(delay / 1000)} dtk`
+      el.jobFootnote.textContent = 'Koneksi ke server terganggu sementara. Download mungkin tetap berjalan di server; Dovia akan mencoba memperbarui status secara otomatis.'
+      scheduleJobPoll(jobId, delay, generation)
+      return
+    }
+
+    state.pollFailures = 0
+    el.jobHeading.textContent = 'Status download tidak tersedia'
+    el.jobStatus.textContent = 'Tidak tersinkron'
+    el.jobStatus.className = 'job-status queued'
+    el.jobMessage.textContent = 'Dovia tidak dapat mengambil status terbaru. Proses download mungkin masih berjalan di server.'
+    el.progressDetails.textContent = 'Status belum dapat diperbarui'
+    el.jobFootnote.textContent = `Pembaruan status dihentikan: ${error.message}`
+    el.cancelButton.hidden = true
+    el.closeDialogButton.hidden = false
+    showNotice(`Status download tidak dapat diperbarui. ${error.message}`, 'error')
+  } finally {
+    clearTimeout(timeoutId)
+    if (state.pollController === controller) state.pollController = null
   }
 }
 
@@ -319,6 +371,7 @@ async function startDownload(format, button) {
       method: 'POST',
       body: JSON.stringify({ inspectId: state.inspection.inspectId, formatIndex: format.formatIndex }),
     })
+    state.pollFailures = 0
     renderJob(result)
     pollJob(result.id)
   } catch (error) {
@@ -366,16 +419,22 @@ el.inspectForm.addEventListener('submit', async (event) => {
 
 el.cancelButton.addEventListener('click', async () => {
   if (!state.job?.id || state.isCancelling) return
+  const jobId = state.job.id
+  clearJobPolling()
   state.isCancelling = true
   el.cancelButton.disabled = true
   el.cancelButton.textContent = 'Membatalkan...'
   try {
-    const job = await apiRequest(`/api/jobs/${encodeURIComponent(state.job.id)}`, { method: 'DELETE' })
+    const job = await apiRequest(`/api/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' })
+    if (state.job?.id !== jobId) return
     renderJob(job)
-    if (['queued', 'running'].includes(job.status)) state.pollTimer = setTimeout(() => pollJob(job.id), 800)
+    if (isActiveJob(job)) scheduleJobPoll(job.id, 800)
     else clearJobPolling()
   } catch (error) {
-    showNotice(error.message, 'error')
+    if (state.job?.id === jobId) {
+      showNotice(error.message, 'error')
+      if (isActiveJob(state.job)) scheduleJobPoll(jobId, 1100)
+    }
   } finally {
     state.isCancelling = false
     el.cancelButton.disabled = false

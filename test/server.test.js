@@ -83,7 +83,13 @@ test('API inspects, queues, reports progress, and serves a validated MP4 file', 
   assert.match(appScript, /Hapus tautan/)
   assert.match(appScript, /startAutomaticDownload/)
   assert.match(appScript, /window\.location\.assign/)
+  assert.match(appScript, /scheduleJobPoll/)
+  assert.match(appScript, /isPollingRetryableError/)
   assert.doesNotMatch(appScript, /quality-action-resolution|quality-action-detail/)
+
+  const pollingScriptResponse = await fetch(`${baseUrl}/polling.js`)
+  assert.equal(pollingScriptResponse.status, 200)
+  assert.match(await pollingScriptResponse.text(), /getPollingRetryDelay/)
 
   const health = await fetch(`${baseUrl}/api/health`).then((response) => response.json())
   assert.equal(health.ok, true)
