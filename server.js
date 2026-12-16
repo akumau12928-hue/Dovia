@@ -9,7 +9,7 @@ import { doviaDl, getVideoChoices, downloadMedia } from './aio.js'
 const ROOT_DIR = fileURLToPath(new URL('.', import.meta.url))
 const DEFAULT_DOWNLOAD_DIR = resolve(ROOT_DIR, 'downloads')
 const PUBLIC_DIR = resolve(ROOT_DIR, 'public')
-const APP_VERSION = '1.6.0'
+const APP_VERSION = '1.0.0'
 
 function loadEnvFile() {
   const envPath = resolve(ROOT_DIR, '.env')
