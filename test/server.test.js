@@ -139,8 +139,13 @@ test('API inspects, queues, reports progress, and serves a validated MP4 file', 
   assert.match(fileResponse.headers.get('content-disposition') || '', /attachment; filename=\"demo-video\.mp4\"/)
   assert.equal(fileResponse.headers.get('content-length'), String(Buffer.byteLength('test-mp4-content')))
   assert.equal(Buffer.from(await fileResponse.arrayBuffer()).toString(), 'test-mp4-content')
-  const deliveredJob = await fetch(`${baseUrl}/api/jobs/${createdJob.id}`, { headers }).then((response) => response.json())
-  assert.equal(deliveredJob.downloadServed, true)
+  let deliveredJob
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    deliveredJob = await fetch(`${baseUrl}/api/jobs/${createdJob.id}`, { headers }).then((response) => response.json())
+    if (deliveredJob.downloadServed) break
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(deliveredJob.downloadServed, true, 'the server should mark the completed response as served')
   for (let attempt = 0; attempt < 30 && existsSync(generatedDownloadPath); attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
@@ -221,4 +226,211 @@ test('API startup removes only stale Dovia temporary files', async (t) => {
   await assert.rejects(readFile(stalePath), { code: 'ENOENT' })
   assert.equal(await readFile(completedPath, 'utf8'), 'completed download')
   assert.equal(await readFile(freshPath, 'utf8'), 'fresh partial')
+})
+
+async function createDownloadScenario(t, { downloader, maxConcurrentDownloads = 1, maxQueueSize = 2 } = {}) {
+  const tempRoot = await mkdtemp(join(tmpdir(), 'dovia-failure-scenario-'))
+  const downloadDir = join(tempRoot, 'downloads')
+  const app = createApp({
+    accessKey: ACCESS_KEY,
+    downloadDir,
+    scraper: async (url) => ({
+      ok: true,
+      source: 'youtube',
+      title: 'Scenario video',
+      originalUrl: url,
+      medias: [{ index: 0, quality: '720p', extension: 'mp4', directUrl: 'https://media.invalid/video', videoAvailable: true, audioAvailable: true }],
+    }),
+    choicesBuilder: (result) => result.medias,
+    downloader,
+    maxConcurrentDownloads,
+    maxQueueSize,
+  })
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise((resolve) => server.once('listening', resolve))
+  const baseUrl = `http://127.0.0.1:${server.address().port}`
+  const headers = { 'content-type': 'application/json', 'x-dovia-key': ACCESS_KEY }
+
+  t.after(async () => {
+    app.locals.close()
+    await new Promise((resolve) => server.close(resolve))
+    await rm(tempRoot, { recursive: true, force: true })
+  })
+
+  const inspectResponse = await fetch(`${baseUrl}/api/inspect`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ url: 'https://www.youtube.com/watch?v=scenario123' }),
+  })
+  assert.equal(inspectResponse.status, 200)
+  const inspection = await inspectResponse.json()
+
+  async function createJob() {
+    const response = await fetch(`${baseUrl}/api/download`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ inspectId: inspection.inspectId, formatIndex: 1 }),
+    })
+    return { response, payload: await response.json() }
+  }
+
+  async function getJob(jobId) {
+    const response = await fetch(`${baseUrl}/api/jobs/${jobId}`, { headers })
+    return { response, payload: await response.json() }
+  }
+
+  return { app, baseUrl, headers, downloadDir, createJob, getJob }
+}
+
+async function waitForJobStatus(getJob, jobId, expectedStatus, attempts = 100) {
+  let latest
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    latest = await getJob(jobId)
+    if (latest.payload.status === expectedStatus) return latest.payload
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(latest?.payload?.status, expectedStatus, `job did not reach ${expectedStatus}`)
+  return latest.payload
+}
+
+test('queue-full response and queued cancellation do not start the cancelled job', async (t) => {
+  let downloaderCalls = 0
+  let markFirstStarted
+  const firstStarted = new Promise((resolve) => { markFirstStarted = resolve })
+  let releaseFirst
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve })
+
+  const scenario = await createDownloadScenario(t, {
+    maxConcurrentDownloads: 1,
+    maxQueueSize: 1,
+    downloader: async (_result, _media, options) => {
+      downloaderCalls += 1
+      markFirstStarted()
+      await firstGate
+      await mkdir(options.outputDir, { recursive: true })
+      const path = join(options.outputDir, 'first-job.mp4')
+      await writeFile(path, 'first')
+      return { ok: true, path, fileName: 'first-job.mp4', formattedSize: '5 B', audioVideoVerified: true }
+    },
+  })
+
+  const first = await scenario.createJob()
+  assert.equal(first.response.status, 202)
+  await firstStarted
+
+  const queued = await scenario.createJob()
+  assert.equal(queued.response.status, 202)
+  assert.equal(queued.payload.status, 'queued')
+
+  const overflow = await scenario.createJob()
+  assert.equal(overflow.response.status, 429)
+  assert.equal(overflow.payload.error.code, 'QUEUE_FULL')
+
+  const cancelled = await fetch(`${scenario.baseUrl}/api/jobs/${queued.payload.id}`, {
+    method: 'DELETE',
+    headers: scenario.headers,
+  })
+  assert.equal(cancelled.status, 200)
+  assert.equal((await cancelled.json()).status, 'cancelled')
+
+  releaseFirst()
+  await waitForJobStatus(scenario.getJob, first.payload.id, 'completed')
+  assert.equal(downloaderCalls, 1, 'cancelled queued job must never reach the downloader')
+})
+
+test('cancelling a running job aborts the downloader and marks the job cancelled', async (t) => {
+  let markStarted
+  const started = new Promise((resolve) => { markStarted = resolve })
+  let markAborted
+  const aborted = new Promise((resolve) => { markAborted = resolve })
+
+  const scenario = await createDownloadScenario(t, {
+    downloader: async (_result, _media, { signal }) => {
+      markStarted()
+      await new Promise((_resolve, reject) => {
+        const abort = () => {
+          markAborted()
+          const error = new Error('Download aborted by test')
+          error.code = 'ABORTED'
+          reject(error)
+        }
+        if (signal.aborted) abort()
+        else signal.addEventListener('abort', abort, { once: true })
+      })
+    },
+  })
+
+  const created = await scenario.createJob()
+  assert.equal(created.response.status, 202)
+  await started
+
+  const cancelResponse = await fetch(`${scenario.baseUrl}/api/jobs/${created.payload.id}`, {
+    method: 'DELETE',
+    headers: scenario.headers,
+  })
+  assert.equal(cancelResponse.status, 200)
+  await aborted
+
+  const finalJob = await waitForJobStatus(scenario.getJob, created.payload.id, 'cancelled')
+  assert.equal(finalJob.error.code, 'ABORTED')
+})
+
+test('unverified download output is rejected and its generated file is removed', async (t) => {
+  let generatedPath = ''
+  const scenario = await createDownloadScenario(t, {
+    downloader: async (_result, _media, options) => {
+      await mkdir(options.outputDir, { recursive: true })
+      generatedPath = join(options.outputDir, 'unverified.mp4')
+      await writeFile(generatedPath, 'not verified')
+      return { ok: true, path: generatedPath, fileName: 'unverified.mp4', audioVideoVerified: false }
+    },
+  })
+
+  const created = await scenario.createJob()
+  assert.equal(created.response.status, 202)
+  const finalJob = await waitForJobStatus(scenario.getJob, created.payload.id, 'failed')
+  assert.equal(finalJob.error.code, 'OUTPUT_VALIDATION_FAILED')
+  await assert.rejects(readFile(generatedPath), { code: 'ENOENT' })
+})
+
+test('a failed download releases its slot so the next queued job can run', async (t) => {
+  let downloaderCalls = 0
+  let markFirstStarted
+  const firstStarted = new Promise((resolve) => { markFirstStarted = resolve })
+  let releaseFirstFailure
+  const firstFailureGate = new Promise((resolve) => { releaseFirstFailure = resolve })
+  let markSecondStarted
+  const secondStarted = new Promise((resolve) => { markSecondStarted = resolve })
+
+  const scenario = await createDownloadScenario(t, {
+    maxConcurrentDownloads: 1,
+    maxQueueSize: 1,
+    downloader: async (_result, _media, options) => {
+      downloaderCalls += 1
+      if (downloaderCalls === 1) {
+        markFirstStarted()
+        await firstFailureGate
+        throw new Error('Simulated downloader failure')
+      }
+      markSecondStarted()
+      await mkdir(options.outputDir, { recursive: true })
+      const path = join(options.outputDir, 'second-job.mp4')
+      await writeFile(path, 'second')
+      return { ok: true, path, fileName: 'second-job.mp4', formattedSize: '6 B', audioVideoVerified: true }
+    },
+  })
+
+  const first = await scenario.createJob()
+  assert.equal(first.response.status, 202)
+  await firstStarted
+  const second = await scenario.createJob()
+  assert.equal(second.response.status, 202)
+  assert.equal(second.payload.status, 'queued')
+
+  releaseFirstFailure()
+  const failedJob = await waitForJobStatus(scenario.getJob, first.payload.id, 'failed')
+  assert.equal(failedJob.error.message, 'Simulated downloader failure')
+  await secondStarted
+  await waitForJobStatus(scenario.getJob, second.payload.id, 'completed')
+  assert.equal(downloaderCalls, 2)
 })

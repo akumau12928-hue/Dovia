@@ -1,56 +1,48 @@
 # Dovia
 
-**A personal 3-in-1 media downloader project for video, audio, and images.** Dovia is being developed to bring these media download workflows into one simple, responsive web interface.
+**Dovia is a simple, self-hosted web-based video downloader.** Paste a supported video link, inspect the available options, choose a quality, and download the MP4 file through your browser.
 
-> **Current status:** Video downloading is available. Audio-only and image downloading are planned features and are not implemented in this version yet.
+**Current release: v1.1.0 — Stability Update.**
 
-## Project Direction
+> **Current status:** Video downloading is available. Audio-only and image downloading are not included in this release.
 
-| Media type | Status | Notes |
-|---|---|---|
-| Video | Available | Inspect supported links, choose a quality, and download an MP4 file. |
-| Audio | Planned | Audio-only extraction and download. |
-| Image | Planned | Single-image and multi-image/carousel downloads. |
+## What Is Improved in v1.1.0
 
-The 3-in-1 direction describes the project's roadmap, not a claim that all three download types are already available.
+This stability update focuses on the existing video-download workflow:
 
-## Current Features
+- Network inspection requests have configurable time limits and support cancellation.
+- Temporary download paths are unique, and completed files are committed without overwriting existing files.
+- The browser retries temporary progress-polling failures instead of immediately losing status updates.
+- Temporary download artifacts are cleaned up after processing, with stale-file cleanup at startup and periodically.
+- Queue cancellation, failed-download recovery, output validation, and the Windows Node.js version check have automated coverage.
 
-- **Supported video platforms** — YouTube, TikTok, and Instagram.
-- **Responsive interface** — Designed for desktop and mobile devices.
+## How It Works
+
+1. Paste a supported video URL into Dovia.
+2. Dovia inspects the video and displays available download options.
+3. Choose a quality and download the MP4 file.
+
+The goal is to keep this workflow straightforward. Dovia does not require an account or a database.
+
+## Features
+
+- **Supported platforms** — YouTube, TikTok, and Instagram public video URLs supported by the available extractors.
 - **Video inspection** — Retrieves video information and available formats before downloading.
-- **Quality selection** — Choose between standard Download and Download HD.
-- **Download progress** — Displays download status, progress, speed, and estimated time.
-- **Download queue** — Manages download jobs on the server.
-- **Automatic browser delivery** — Streams the resulting MP4 file directly to the browser.
-- **Temporary file cleanup** — Removes temporary video files after a successful HTTP transfer.
-- **URL validation** — Rejects unsupported platforms, arbitrary hosts, and local addresses.
-- **Optional access key** — Protects the API when accessing the application over a network.
+- **Quality selection** — Choose between the available standard and HD options.
+- **Download progress** — Displays job status, progress, speed, and estimated time.
+- **Server-side queue** — Handles download jobs with configurable limits.
+- **Browser delivery** — Streams the validated MP4 file to the browser as an attachment.
+- **Inspection timeout and cancellation** — Bounds network requests and stops inspections when the client disconnects.
+- **Reliable progress polling** — Retries temporary network and server errors with an increasing delay; permanent client errors are not retried.
+- **Collision-safe filenames** — Uses unique temporary paths and avoids overwriting an existing completed download.
+- **Media validation** — Uses FFprobe to verify that the resulting file contains both video and audio streams.
+- **Temporary file cleanup** — Removes temporary download artifacts after processing and cleans up stale Dovia temporary files older than 24 hours at startup and periodically while the server runs.
+- **URL validation** — Rejects unsupported hosts, invalid video URLs, and local addresses.
+- **Optional access key** — Adds access control when the application is used beyond the local machine.
 
-## Supported Video Platforms
-
-| Platform | Supported content |
-|---|---|
-| YouTube | Videos, Shorts, and supported live URLs |
-| TikTok | Supported public video URLs |
-| Instagram | Supported public posts and Reels |
-
-Platform availability may change depending on the source platform, video restrictions, and extractor compatibility.
-
-## Tech Stack
-
-- **Backend:** Node.js, Express
-- **Frontend:** HTML, CSS, JavaScript
-- **Video extraction:** yt-dlp and the existing scraper/fallback logic
-- **Media processing:** FFmpeg
-- **Media validation:** FFprobe
-- **Testing:** Node.js built-in test runner
-
-Audio-only and image download engines may be added in a future update. They are not required by the current version.
+Platform availability may change depending on source-platform restrictions, regional availability, and extractor compatibility. Automated tests do not replace live checks against the external platforms.
 
 ## Requirements
-
-Before running Dovia, make sure you have:
 
 - Node.js 22 or newer
 - npm
@@ -58,32 +50,32 @@ Before running Dovia, make sure you have:
 - FFmpeg
 - FFprobe
 
-The complete FFmpeg package is required for media processing and audio/video validation.
+The complete FFmpeg package is required. FFmpeg and FFprobe must be available in the project directory or system `PATH`.
 
-On Windows, `setup-ytdlp.bat` can help download yt-dlp and check or install FFmpeg.
+On Windows, `setup-ytdlp.bat` can download or update yt-dlp, check FFmpeg, attempt installation through Windows Package Manager, and verify the minimum Node.js version.
 
 ## Installation
 
 ### 1. Clone the repository
 
-The GitHub repository is currently named `DownVid`:
+The repository URL currently uses the name `DownVid`:
 
 ```bash
 git clone https://github.com/akumau12928-hue/DownVid.git
 cd DownVid
 ```
 
-### 2. Set up yt-dlp and FFmpeg
+### 2. Set up the media tools (Windows)
 
-On Windows, run:
+Run:
 
 ```bat
 setup-ytdlp.bat
 ```
 
-Make sure `yt-dlp.exe`, `ffmpeg.exe`, and `ffprobe.exe` are available in the project directory or system PATH.
+Make sure `yt-dlp.exe`, `ffmpeg.exe`, and `ffprobe.exe` are available in the project directory or system `PATH`.
 
-### 3. Install dependencies
+### 3. Install Node.js dependencies
 
 ```bash
 npm ci
@@ -97,7 +89,9 @@ Copy the example configuration:
 copy .env.example .env
 ```
 
-The default configuration runs the application locally. Set `DOVIA_ACCESS_KEY` to a random value of at least 24 characters when using the application over a network. For compatibility with existing local configurations, the server also accepts the previous `DOWNVIDEO_ACCESS_KEY` variable; new setups should use `DOVIA_ACCESS_KEY`.
+The default configuration binds the server to `127.0.0.1`, so it is accessible only from the same computer. For access over a LAN, configure `HOST=0.0.0.0` and set `DOVIA_ACCESS_KEY` to a random value of at least 24 characters. Keep the real `.env` file private; it is excluded from Git by `.gitignore`.
+
+For compatibility with older local configurations, the server also accepts `DOWNVIDEO_ACCESS_KEY`. New configurations should use `DOVIA_ACCESS_KEY`.
 
 ### 5. Run checks and tests
 
@@ -106,7 +100,7 @@ npm run check
 npm test
 ```
 
-### 6. Start the application
+### 6. Start Dovia
 
 ```bash
 npm start
@@ -124,46 +118,59 @@ Dovia supports the following environment variables:
 
 | Variable | Default | Description |
 |---|---|---|
-| `HOST` | `127.0.0.1` | Server bind address |
-| `PORT` | `3000` | Server port |
-| `DOVIA_ACCESS_KEY` | Empty | Optional API access key; required for non-loopback and production use |
-| `MAX_CONCURRENT_DOWNLOADS` | `1` | Maximum active downloads |
-| `MAX_QUEUE_SIZE` | `8` | Maximum waiting jobs |
-| `MAX_CONCURRENT_INSPECTIONS` | `2` | Maximum concurrent inspections |
-| `INSPECT_TTL_MINUTES` | `20` | Inspection expiration time |
-| `DOWNLOAD_TTL_MINUTES` | `30` | Temporary download expiration time |
+| `HOST` | `127.0.0.1` | Server bind address. Use `0.0.0.0` for LAN access. |
+| `PORT` | `3000` | Server port. |
+| `DOVIA_ACCESS_KEY` | Empty | Optional API access key. Use a random value of at least 24 characters for LAN access. |
+| `MAX_CONCURRENT_DOWNLOADS` | `1` | Maximum number of active downloads. |
+| `MAX_QUEUE_SIZE` | `8` | Maximum number of waiting jobs. |
+| `MAX_CONCURRENT_INSPECTIONS` | `2` | Maximum number of concurrent inspections. |
+| `INSPECT_TTL_MINUTES` | `20` | Inspection expiration time. |
+| `DOWNLOAD_TTL_MINUTES` | `30` | Temporary download job expiration time. |
+| `TRUST_PROXY` | `0` | Set to `1` only when Dovia is behind a trusted reverse proxy. |
 
-For network access, set `HOST=0.0.0.0` and configure a random `DOVIA_ACCESS_KEY` of at least 24 characters. Do not expose the application to an untrusted network without appropriate security measures.
+Do not expose the application to an untrusted network without appropriate access control and network protections.
 
 ## Temporary File Handling
 
-Video files are temporarily stored in the server's `downloads/` directory.
+Dovia stores temporary download artifacts in the server's `downloads/` directory. The directory is created automatically when needed and is excluded from Git.
 
-1. The server downloads and processes the selected video.
-2. The resulting MP4 file is validated using FFprobe.
-3. The server streams the MP4 file to the user's browser.
-4. After the HTTP response finishes and the source file stream closes, the temporary file is deleted.
-5. Expired or abandoned temporary files are handled by the cleanup process.
+- Each download uses a unique temporary path to avoid collisions.
+- The resulting MP4 is validated with FFprobe before it is marked as completed.
+- A completed file is streamed to the browser as an attachment.
+- The temporary MP4 and related yt-dlp artifacts are removed after the transfer is finished.
+- At startup and periodically while the server runs, Dovia removes only recognized Dovia temporary artifacts older than 24 hours.
+- Completed files and unrelated files are not removed by the stale-file cleanup routine.
 
-The browser and operating system handle the final download location on the user's device. Audio and image cleanup flows will be documented when those features are implemented.
+The browser and operating system handle the final download location on the user's device.
 
 ## Testing
 
-Run the automated test suite:
+Run the automated test suite with Node.js' built-in test runner:
 
 ```bash
 npm test
 ```
 
-The current tests cover:
+The release test suite contains 25 tests covering:
 
-- Supported video URL validation.
-- Rejection of unsupported hosts and invalid URLs.
-- API inspection and download job handling.
-- Download progress and MP4 response delivery.
-- Temporary video file cleanup after a completed transfer.
+- Short-link request timeouts and cancellation.
+- Media verification timeouts and cancellation.
+- Collision-safe download filenames and concurrent downloads.
+- Cleanup of yt-dlp sidecar and intermediate files.
+- Polling retries for temporary errors and handling of permanent errors.
+- Supported video URL validation and rejection of unsupported or local URLs.
+- API inspection, queue handling, progress, file delivery, and client-disconnect cancellation.
+- Queue-full behavior, queued and running job cancellation, failed-download recovery, and output validation.
+- Windows setup validation for the minimum Node.js version.
+- Startup cleanup of stale temporary files while preserving completed and unrelated files.
 
-Automated tests do not replace live testing against external video platforms.
+Run the JavaScript syntax checks with:
+
+```bash
+npm run check
+```
+
+Automated tests do not replace live testing against YouTube, TikTok, or Instagram.
 
 ## Project Structure
 
@@ -172,9 +179,15 @@ Dovia/
 ├── public/
 │   ├── app.js
 │   ├── index.html
+│   ├── polling.js
 │   └── styles.css
 ├── test/
-│   └── server.test.js
+│   ├── aio.test.js
+│   ├── download.test.js
+│   ├── polling.test.js
+│   ├── server.test.js
+│   ├── setup.test.js
+│   └── temp-cleanup.test.js
 ├── .env.example
 ├── .gitignore
 ├── aio.js
@@ -182,16 +195,17 @@ Dovia/
 ├── package-lock.json
 ├── README.md
 ├── server.js
-└── setup-ytdlp.bat
+├── setup-ytdlp.bat
+└── temp-cleanup.js
 ```
 
-The `downloads/` directory is created automatically at runtime and is intentionally excluded from Git.
+The following local files and folders are intentionally not included in release packages or Git: `.env`, `.git/`, `node_modules/`, `downloads/`, downloaded media, and locally installed media-tool executables.
 
 ## Notes
 
 - Dovia is an independent personal project developed for learning and personal use.
-- Some videos may be unavailable due to platform restrictions, regional limitations, or login requirements.
-- Clipboard access may require HTTPS or localhost. Manual paste is available when browser permissions are restricted.
+- Some videos may be unavailable because of platform restrictions, regional limitations, privacy settings, or login requirements.
+- Clipboard access may require HTTPS or localhost. Manual paste remains available when browser permissions are restricted.
 - Never commit `.env`, access keys, personal cookies, downloaded media, or other sensitive files to GitHub.
 
 ## Disclaimer

@@ -345,7 +345,7 @@ async function checkServer() {
     const health = await apiRequest('/api/health')
     state.health = health
     setApiStatus('online', health.requiresAccessKey ? 'Server online · akses terbatas' : 'Server online')
-    el.versionLabel.textContent = `Web v${health.version || '1.5.0'}`
+    el.versionLabel.textContent = `Web v${health.version || '1.1.0'}`
     el.accessCard.hidden = !health.requiresAccessKey
     if (health.requiresAccessKey && !state.accessKey) {
       el.accessCard.hidden = false

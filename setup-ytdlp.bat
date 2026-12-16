@@ -5,7 +5,7 @@ cd /d "%~dp0"
 set "YTDLP_URL=https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
 
 echo ===============================================
-echo  Dovia v1.0 - Setup yt-dlp + FFmpeg + FFprobe
+echo  Dovia - Setup yt-dlp + FFmpeg + FFprobe
 echo ===============================================
 echo.
 
@@ -66,13 +66,35 @@ goto :check_node
 
 :check_node
 echo.
-echo Versi Node.js:
-node --version
+set "NODE_MIN_MAJOR=22"
+echo Memeriksa Node.js (minimal versi %NODE_MIN_MAJOR%)...
+where node.exe >nul 2>&1
 if errorlevel 1 (
-  echo Node.js belum terdeteksi di PATH. Pasang Node.js 22+ dan buka CMD baru.
+  echo Node.js belum terdeteksi di PATH.
+  echo Dovia membutuhkan Node.js versi %NODE_MIN_MAJOR% atau lebih baru.
+  echo Unduh dari https://nodejs.org/ lalu buka terminal baru.
   pause
   exit /b 1
 )
+
+node --version
+if errorlevel 1 (
+  echo Node.js ditemukan tetapi tidak dapat dijalankan.
+  echo Periksa instalasi Node.js dan PATH, lalu coba lagi.
+  pause
+  exit /b 1
+)
+
+node -e "const major = Number(process.versions.node.split('.')[0]); const minimum = Number(process.env.NODE_MIN_MAJOR); process.exit(Number.isInteger(major) && Number.isInteger(minimum) && major >= minimum ? 0 : 1)" >nul 2>&1
+if errorlevel 1 (
+  echo.
+  echo VERSI NODE.JS TIDAK DIDUKUNG.
+  echo Dovia membutuhkan Node.js versi %NODE_MIN_MAJOR% atau lebih baru.
+  echo Silakan perbarui Node.js dari https://nodejs.org/ lalu buka terminal baru.
+  pause
+  exit /b 1
+)
+echo Node.js memenuhi persyaratan minimal.
 
 echo.
 echo Pemeriksaan FFmpeg di PATH:
@@ -97,7 +119,7 @@ if not errorlevel 1 goto :ffprobe_ok
 if exist "ffprobe.exe" goto :ffprobe_local
 
 echo PERINGATAN: ffprobe.exe belum ditemukan.
-echo DownVIA v11 memerlukan FFprobe agar file tidak dinyatakan berhasil
+echo Dovia memerlukan FFprobe agar file tidak dinyatakan berhasil
 echo sebelum dipastikan memiliki stream video DAN audio.
 echo Instal paket FFmpeg lengkap, pastikan ffprobe.exe ada di PATH,
 echo atau letakkan ffprobe.exe di folder project ini.
