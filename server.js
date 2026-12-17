@@ -12,7 +12,7 @@ const DEFAULT_DOWNLOAD_DIR = resolve(ROOT_DIR, 'downloads')
 const DEFAULT_TEMP_FILE_TTL_MS = 24 * 60 * 60 * 1000
 const TEMP_FILE_CLEANUP_INTERVAL_MS = 60 * 60 * 1000
 const PUBLIC_DIR = resolve(ROOT_DIR, 'public')
-const APP_VERSION = '1.1.0'
+const APP_VERSION = '1.2.0'
 
 function loadEnvFile() {
   const envPath = resolve(ROOT_DIR, '.env')

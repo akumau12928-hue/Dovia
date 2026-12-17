@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f7fb">
-  <meta name="description" content="Dovia — media downloader 3-in-1 untuk video, audio, dan gambar. Saat ini, fitur download video sudah tersedia.">
-  <title>Dovia — Media Downloader</title>
+  <meta name="description" content="Dovia — downloader video sederhana. Tempel tautan, periksa kualitas, lalu unduh.">
+  <title>Dovia — Video Downloader</title>
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -16,52 +16,48 @@
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 17v3h14v-3"/></svg>
         </span>
-        <span class="brand-name">Do<span>via</span></span>
+        <span class="brand-name">Dovia</span>
       </a>
-      <div class="topbar-right">
-        <span class="platform-note">YouTube <i>·</i> TikTok <i>·</i> Instagram</span>
-        <span class="api-status" id="apiStatus"><span class="status-dot"></span><span id="apiStatusText">Memeriksa server</span></span>
-      </div>
+      <span class="api-status" id="apiStatus" role="status" aria-live="polite">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="apiStatusText">Memeriksa server</span>
+      </span>
     </header>
 
     <main>
-      <section class="hero" aria-labelledby="pageTitle">
-        <div class="eyebrow"><span class="eyebrow-line"></span> MEDIA DOWNLOADER 3-IN-1</div>
-        <h1 id="pageTitle">Semua media dalam satu tempat,<br><span>mulai dari video.</span></h1>
-        <p class="hero-copy">Dovia dikembangkan dengan visi download video, audio, dan gambar dalam satu tempat. Saat ini, fitur video sudah tersedia; audio dan image masih dalam roadmap.</p>
+      <section class="page-intro" aria-labelledby="pageTitle">
+        <h1 id="pageTitle">Download video</h1>
+        <p>Tempel tautan, periksa kualitas, lalu unduh.</p>
       </section>
 
-      <section class="workspace" aria-label="Form download video">
+      <section class="workspace" aria-label="Downloader video">
         <div class="input-card">
           <form id="inspectForm" novalidate>
-            <label for="videoUrl">Tautan video</label>
+            <label for="videoUrl">Link video</label>
             <div class="url-row">
               <div class="url-field-wrap">
                 <svg class="link-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l3-3A5 5 0 0 0 13 2.93l-1.72 1.72M14 11a5 5 0 0 0-7.07 0l-3 3A5 5 0 0 0 11 21.07l1.72-1.72"/></svg>
-                <input id="videoUrl" name="url" type="url" inputmode="url" autocomplete="url" placeholder="Tempel URL YouTube, TikTok, atau Instagram..." required maxlength="4096">
+                <input id="videoUrl" name="url" type="url" inputmode="url" autocomplete="url" placeholder="Tempel URL video di sini..." required maxlength="4096" aria-describedby="urlHint">
                 <button class="paste-button" id="pasteButton" type="button" title="Tempel dari clipboard">Tempel</button>
               </div>
               <button class="primary-button inspect-button" id="inspectButton" type="submit">
-                <span class="button-label">Periksa video</span>
+                <span class="button-label">Periksa</span>
                 <svg class="button-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
               </button>
             </div>
-            <div class="form-foot">
-              <span>Format output: <strong>MP4</strong></span>
-              <span class="supported-platforms"><b class="platform-dot youtube"></b>YouTube <b class="platform-dot tiktok"></b>TikTok <b class="platform-dot instagram"></b>Instagram</span>
-            </div>
+            <div class="form-foot" id="urlHint">Mendukung video publik YouTube, TikTok, dan Instagram · Output MP4</div>
           </form>
           <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
         </div>
 
         <section class="access-card" id="accessCard" hidden aria-label="Kunci akses server">
           <div class="access-copy">
-            <strong>Server ini memakai access key</strong>
-            <span>Masukkan kunci dari administrator. Kunci hanya disimpan sementara di tab browser ini.</span>
+            <strong>Server memerlukan access key</strong>
+            <span>Masukkan kunci dari administrator. Kunci disimpan sementara di tab ini.</span>
           </div>
           <form id="accessForm" class="access-form">
             <input id="accessKey" type="password" placeholder="Access key" autocomplete="off" aria-label="Access key">
-            <button class="secondary-button" type="submit">Simpan kunci</button>
+            <button class="secondary-button" type="submit">Simpan</button>
           </form>
         </section>
 
@@ -69,7 +65,7 @@
           <div class="section-heading">
             <div>
               <span class="section-kicker">VIDEO DITEMUKAN</span>
-              <h2 id="resultHeading">Pilih kualitas video</h2>
+              <h2 id="resultHeading">Pilih kualitas</h2>
             </div>
             <span class="platform-badge" id="platformBadge">Platform</span>
           </div>
@@ -94,7 +90,7 @@
 
           <div class="format-list" id="formatList" role="group" aria-label="Pilihan download standar atau HD"></div>
           <div class="result-actions">
-            <button class="text-button" id="resetButton" type="button">Periksa link lain</button>
+            <button class="text-button" id="resetButton" type="button">Link lain</button>
           </div>
         </section>
 
@@ -124,25 +120,12 @@
         </dialog>
       </section>
 
-      <section class="how-it-works" aria-label="Cara menggunakan Dovia">
-        <div class="how-title"><span class="section-kicker">CARA PAKAI</span><h2>Tiga langkah sederhana</h2></div>
-        <div class="steps-grid">
-          <article class="step-item"><span class="step-number">01</span><div><h3>Tempel tautan</h3><p>Salin link video publik dari platform yang didukung.</p></div></article>
-          <article class="step-item"><span class="step-number">02</span><div><h3>Pilih kualitas</h3><p>Pilih Download biasa atau Download HD sesuai kebutuhan.</p></div></article>
-          <article class="step-item"><span class="step-number">03</span><div><h3>Unduh otomatis</h3><p>File MP4 langsung dikirim ke unduhan browser setelah selesai.</p></div></article>
-        </div>
-      </section>
-
-      <section class="privacy-note">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg>
-        <p>Gunakan hanya untuk video yang kamu miliki atau berhak unduh. File sementara di server akan dibersihkan otomatis.</p>
-      </section>
+      <p class="usage-note">Gunakan hanya untuk video yang kamu miliki atau berhak unduh.</p>
     </main>
 
     <footer class="footer">
-      <a class="brand footer-brand" href="/" aria-label="Dovia beranda"><span class="brand-mark"><svg viewBox="0 0 24 24"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 17v3h14v-3"/></svg></span><span class="brand-name">Do<span>via</span></span></a>
-      <span>Fokus pada fungsi. Dibuat untuk layar besar dan kecil.</span>
-      <span class="version-label" id="versionLabel">Web v1.1.0</span>
+      <span>Dovia</span>
+      <span class="version-label" id="versionLabel">Web v1.2.0</span>
     </footer>
   </div>
 

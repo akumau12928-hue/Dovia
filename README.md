@@ -2,9 +2,21 @@
 
 **Dovia is a simple, self-hosted web-based video downloader.** Paste a supported video link, inspect the available options, choose a quality, and download the MP4 file through your browser.
 
-**Current release: v1.1.0 — Stability Update.**
+**Current release: v1.2.0 — UI/UX Improvement.**
 
-> **Current status:** Video downloading is available. Audio-only and image downloading are not included in this release.
+> **Current status:** Video downloading is available. Audio-only and image downloading are planned for later releases.
+
+## What Is Improved in v1.2.0
+
+This release simplifies the interface while keeping the tested video-download flow intact:
+
+- Removed the oversized product introduction and repeated how-to/platform sections.
+- Made the main action clearer: paste a link, inspect available qualities, and download.
+- Reduced visual clutter and tightened the layout for desktop and mobile screens.
+- Kept server status, access-key entry, video details, download progress, and cancellation visible when needed.
+- Improved keyboard focus visibility and respects reduced-motion preferences.
+
+The downloader API, yt-dlp selection behavior, FFmpeg processing, job polling, and file delivery flow are unchanged from v1.1.0.
 
 ## What Is Improved in v1.1.0
 
@@ -58,11 +70,11 @@ On Windows, `setup-ytdlp.bat` can download or update yt-dlp, check FFmpeg, attem
 
 ### 1. Clone the repository
 
-The repository URL currently uses the name `Dovia`:
+The repository URL currently uses the name `DownVid`:
 
 ```bash
-git clone https://github.com/akumau12928-hue/Dovia.git
-cd Dovia
+git clone https://github.com/akumau12928-hue/DownVid.git
+cd DownVid
 ```
 
 ### 2. Set up the media tools (Windows)
@@ -91,7 +103,7 @@ copy .env.example .env
 
 The default configuration binds the server to `127.0.0.1`, so it is accessible only from the same computer. For access over a LAN, configure `HOST=0.0.0.0` and set `DOVIA_ACCESS_KEY` to a random value of at least 24 characters. Keep the real `.env` file private; it is excluded from Git by `.gitignore`.
 
-For compatibility with older local configurations, the server also accepts `DoviaEO_ACCESS_KEY`. New configurations should use `DOVIA_ACCESS_KEY`.
+For compatibility with older local configurations, the server also accepts `DOWNVIDEO_ACCESS_KEY`. New configurations should use `DOVIA_ACCESS_KEY`.
 
 ### 5. Run checks and tests
 

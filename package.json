@@ -1,6 +1,6 @@
 {
   "name": "dovia-web-api",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "A lightweight web-based video downloader with a simple paste-inspect-download workflow.",
   "private": true,
   "type": "module",
