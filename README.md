@@ -85,11 +85,11 @@ On Windows, `setup-ytdlp.bat` can download or update yt-dlp, check FFmpeg, attem
 
 ### 1. Clone the repository
 
-The repository URL currently uses the name `DownVid`:
+Clone the Dovia repository:
 
 ```bash
-git clone https://github.com/akumau12928-hue/DownVid.git
-cd DownVid
+git clone https://github.com/akumau12928-hue/Dovia.git
+cd Dovia
 ```
 
 ### 2. Set up the media tools (Windows)
