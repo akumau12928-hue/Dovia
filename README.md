@@ -1,10 +1,22 @@
 # Dovia
 
-**Dovia is a simple, self-hosted web-based video downloader.** Paste a supported video link, inspect the available options, choose a quality, and download the MP4 file through your browser.
+**Dovia is a simple, self-hosted web-based video and audio downloader.** Paste a supported link, inspect it, then choose a video quality or download the audio through your browser.
 
-**Current release: v1.2.0 — UI/UX Improvement.**
+**Current release: v1.3.0 — Audio Downloader.**
 
-> **Current status:** Video downloading is available. Audio-only and image downloading are planned for later releases.
+> **Current status:** Video downloading is available for YouTube, TikTok, and Instagram. Audio downloading is available for YouTube and TikTok. Image downloading is planned for a later release.
+
+## What Is New in v1.3.0
+
+This release adds a separate audio-download path while keeping the existing video workflow:
+
+- The flow remains paste link → inspect → choose a download action.
+- YouTube and TikTok inspections show a **Download Audio** button below **Download** and **Download HD**.
+- Audio is converted to MP3 at a fixed 192 kbps setting.
+- Instagram keeps its existing video options; the audio button is not shown.
+- The backend independently rejects audio requests for platforms other than YouTube and TikTok.
+- FFprobe verifies the MP3 audio stream before the file is made available to the browser.
+- Audio jobs use the existing queue, progress polling, cancellation, one-time file token, and cleanup flow.
 
 ## What Is Improved in v1.2.0
 
@@ -30,24 +42,27 @@ This stability update focuses on the existing video-download workflow:
 
 ## How It Works
 
-1. Paste a supported video URL into Dovia.
-2. Dovia inspects the video and displays available download options.
-3. Choose a quality and download the MP4 file.
+1. Paste a supported URL into Dovia.
+2. Dovia inspects the link and displays the available download actions.
+3. Choose **Download**, **Download HD**, or (for YouTube and TikTok) **Download Audio**.
+4. Dovia validates the generated file and sends the MP4 or MP3 to the browser.
 
 The goal is to keep this workflow straightforward. Dovia does not require an account or a database.
 
 ## Features
 
-- **Supported platforms** — YouTube, TikTok, and Instagram public video URLs supported by the available extractors.
+- **Supported video platforms** — YouTube, TikTok, and Instagram public video URLs supported by the available extractors.
+- **Supported audio platforms** — YouTube and TikTok only. Instagram audio is not offered.
 - **Video inspection** — Retrieves video information and available formats before downloading.
 - **Quality selection** — Choose between the available standard and HD options.
+- **Audio download** — Downloads the best available audio source and converts it to MP3 at 192 kbps.
 - **Download progress** — Displays job status, progress, speed, and estimated time.
 - **Server-side queue** — Handles download jobs with configurable limits.
-- **Browser delivery** — Streams the validated MP4 file to the browser as an attachment.
+- **Browser delivery** — Streams the validated MP4 or MP3 file to the browser as an attachment.
 - **Inspection timeout and cancellation** — Bounds network requests and stops inspections when the client disconnects.
 - **Reliable progress polling** — Retries temporary network and server errors with an increasing delay; permanent client errors are not retried.
 - **Collision-safe filenames** — Uses unique temporary paths and avoids overwriting an existing completed download.
-- **Media validation** — Uses FFprobe to verify that the resulting file contains both video and audio streams.
+- **Media validation** — Uses FFprobe to verify both video and audio streams in MP4 files, and an MP3 audio stream in audio files.
 - **Temporary file cleanup** — Removes temporary download artifacts after processing and cleans up stale Dovia temporary files older than 24 hours at startup and periodically while the server runs.
 - **URL validation** — Rejects unsupported hosts, invalid video URLs, and local addresses.
 - **Optional access key** — Adds access control when the application is used beyond the local machine.
@@ -147,9 +162,9 @@ Do not expose the application to an untrusted network without appropriate access
 Dovia stores temporary download artifacts in the server's `downloads/` directory. The directory is created automatically when needed and is excluded from Git.
 
 - Each download uses a unique temporary path to avoid collisions.
-- The resulting MP4 is validated with FFprobe before it is marked as completed.
-- A completed file is streamed to the browser as an attachment.
-- The temporary MP4 and related yt-dlp artifacts are removed after the transfer is finished.
+- The resulting MP4 or MP3 is validated with FFprobe before it is marked as completed.
+- A completed file is streamed to the browser with the matching MIME type and attachment filename.
+- Temporary MP4/MP3 files and related yt-dlp artifacts are removed after the transfer is finished.
 - At startup and periodically while the server runs, Dovia removes only recognized Dovia temporary artifacts older than 24 hours.
 - Completed files and unrelated files are not removed by the stale-file cleanup routine.
 
@@ -163,7 +178,7 @@ Run the automated test suite with Node.js' built-in test runner:
 npm test
 ```
 
-The release test suite contains 25 tests covering:
+The release test suite contains 30 tests covering:
 
 - Short-link request timeouts and cancellation.
 - Media verification timeouts and cancellation.
@@ -171,7 +186,8 @@ The release test suite contains 25 tests covering:
 - Cleanup of yt-dlp sidecar and intermediate files.
 - Polling retries for temporary errors and handling of permanent errors.
 - Supported video URL validation and rejection of unsupported or local URLs.
-- API inspection, queue handling, progress, file delivery, and client-disconnect cancellation.
+- Audio option availability for YouTube/TikTok and rejection for Instagram.
+- API inspection, queue handling, progress, MP4/MP3 file delivery, and client-disconnect cancellation.
 - Queue-full behavior, queued and running job cancellation, failed-download recovery, and output validation.
 - Windows setup validation for the minimum Node.js version.
 - Startup cleanup of stale temporary files while preserving completed and unrelated files.
@@ -182,7 +198,7 @@ Run the JavaScript syntax checks with:
 npm run check
 ```
 
-Automated tests do not replace live testing against YouTube, TikTok, or Instagram.
+Automated tests do not replace live testing against YouTube, TikTok, or Instagram. MP3 conversion also requires working yt-dlp, FFmpeg, and FFprobe installations.
 
 ## Project Structure
 

@@ -26,6 +26,8 @@ test('stale Dovia partial downloads and yt-dlp sidecars are removed', async (t) 
     `.video.part-${UUID}.mp4.ytdl`,
     `.video.part-${UUID}.mp4.part-Frag0`,
     `.video.part-${UUID}.f137.mp4`,
+    `.audio.part-${UUID}.mp3`,
+    `.audio.part-${UUID}.mp3.ytdl`,
   ]
 
   for (const name of staleFiles) {
@@ -35,7 +37,7 @@ test('stale Dovia partial downloads and yt-dlp sidecars are removed', async (t) 
   }
 
   const report = await cleanupStaleTemporaryFiles(directory, { maxAgeMs: 1_000 })
-  assert.deepEqual(report, { scanned: 5, removed: 5, skipped: 0, failed: 0 })
+  assert.deepEqual(report, { scanned: 7, removed: 7, skipped: 0, failed: 0 })
 
   for (const name of staleFiles) {
     await assert.rejects(readFile(join(directory, name)), { code: 'ENOENT' })

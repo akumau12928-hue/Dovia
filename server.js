@@ -4,7 +4,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, rm } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { doviaDl, getVideoChoices, downloadMedia } from './aio.js'
+import { doviaDl, getVideoChoices, getAudioChoices, downloadMedia, downloadAudioMedia } from './aio.js'
 import { cleanupStaleTemporaryFiles } from './temp-cleanup.js'
 
 const ROOT_DIR = fileURLToPath(new URL('.', import.meta.url))
@@ -12,7 +12,7 @@ const DEFAULT_DOWNLOAD_DIR = resolve(ROOT_DIR, 'downloads')
 const DEFAULT_TEMP_FILE_TTL_MS = 24 * 60 * 60 * 1000
 const TEMP_FILE_CLEANUP_INTERVAL_MS = 60 * 60 * 1000
 const PUBLIC_DIR = resolve(ROOT_DIR, 'public')
-const APP_VERSION = '1.2.0'
+const APP_VERSION = '1.3.0'
 
 function loadEnvFile() {
   const envPath = resolve(ROOT_DIR, '.env')
@@ -111,32 +111,34 @@ function safeMessage(error) {
   return message.length > 500 ? `${message.slice(0, 497)}...` : message
 }
 
-function safeMp4FileName(input) {
-  const raw = String(input || 'Dovia.mp4').replace(/\\/g, '/').split('/').pop() || 'Dovia.mp4'
+function safeMediaFileName(input, extension = 'mp4') {
+  const normalizedExtension = extension === 'mp3' ? 'mp3' : 'mp4'
+  const fallback = `Dovia.${normalizedExtension}`
+  const raw = String(input || fallback).replace(/\\/g, '/').split('/').pop() || fallback
   const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim()
   const stem = cleaned.replace(/\.[^.]*$/, '')
     .replace(/[<>:\"/\\|?*]/g, '_')
     .replace(/[. ]+$/g, '')
     .slice(0, 120)
   const safeStem = stem && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(stem) ? stem : 'Dovia'
-  return `${safeStem}.mp4`
+  return `${safeStem}.${normalizedExtension}`
 }
 
 function encodeRFC5987(value) {
   return encodeURIComponent(value).replace(/[!'()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)
 }
 
-/** Stream the actual MP4 bytes as an attachment so browsers save a video file, not a URL. */
-function streamMp4Download(res, filePath, fileName, onResponseFinished, onSourceClosedAfterResponse, next) {
+/** Stream a validated media file as an attachment without buffering it in memory. */
+function streamAttachmentDownload(res, filePath, fileName, extension, onResponseFinished, onSourceClosedAfterResponse, next) {
   try {
     const size = statSync(filePath).size
-    const safeName = safeMp4FileName(fileName)
+    const safeName = safeMediaFileName(fileName, extension)
     const asciiName = safeName.replace(/[^\x20-\x7e]/g, '_').replace(/[\"\\]/g, '_')
     const encodedName = encodeRFC5987(safeName)
     const stream = createReadStream(filePath)
 
     res.status(200)
-    res.setHeader('Content-Type', 'video/mp4')
+    res.setHeader('Content-Type', extension === 'mp3' ? 'audio/mpeg' : 'video/mp4')
     res.setHeader('Content-Disposition', `attachment; filename=\"${asciiName}\"; filename*=UTF-8''${encodedName}`)
     res.setHeader('Content-Length', String(size))
     res.setHeader('Cache-Control', 'private, no-store, max-age=0')
@@ -192,9 +194,11 @@ function toPublicJob(job) {
     speed: job.speed,
     eta: job.eta,
     quality: job.quality,
+    mediaType: job.mediaType || 'video',
     fileName: job.status === 'completed' ? job.fileName : undefined,
     fileSize: job.status === 'completed' ? job.fileSize : undefined,
     audioVideoVerified: job.status === 'completed' ? job.audioVideoVerified : undefined,
+    audioVerified: job.status === 'completed' ? job.audioVerified : undefined,
     downloadServed: Boolean(job.downloadServedAt),
     error: job.error,
     createdAt: job.createdAt,
@@ -243,7 +247,9 @@ function keyMatches(candidate, expected) {
 export function createApp({
   scraper = doviaDl,
   choicesBuilder = getVideoChoices,
+  audioChoicesBuilder = getAudioChoices,
   downloader = downloadMedia,
+  audioDownloader = downloadAudioMedia,
   downloadDir = DEFAULT_DOWNLOAD_DIR,
   accessKey = configuredAccessKey(),
   maxConcurrentDownloads = envInt('MAX_CONCURRENT_DOWNLOADS', 1, 1, 3),
@@ -347,11 +353,19 @@ export function createApp({
         return res.status(422).json({ error: { code: 'NO_MP4_FORMATS', message: 'Tidak ada pilihan MP4 yang bisa digunakan untuk video ini.' } })
       }
 
+      // Audio availability is derived and stored on the server. The browser
+      // cannot turn an Instagram inspection into an audio download request.
+      const audioChoices = ['youtube', 'tiktok'].includes(platform) && String(result.source || '').toLowerCase() === platform
+        ? audioChoicesBuilder(result)
+        : []
+      const audioChoice = Array.isArray(audioChoices) ? audioChoices[0] || null : null
+
       const inspectId = randomUUID()
-      inspections.set(inspectId, { result, choices, platform, createdAt: Date.now(), expiresAt: Date.now() + inspectTtlMs })
+      inspections.set(inspectId, { result, choices, audioChoice, platform, createdAt: Date.now(), expiresAt: Date.now() + inspectTtlMs })
       return res.json({
         inspectId,
         platform,
+        audioAvailable: Boolean(audioChoice),
         title: result.title || 'Tanpa judul',
         author: result.author || null,
         thumbnail: /^https?:\/\//i.test(result.thumbnail || '') ? result.thumbnail : null,
@@ -386,7 +400,8 @@ export function createApp({
       job.stage = 'starting'
       job.message = 'Menyiapkan download...'
       job.startedAt = new Date().toISOString()
-      const output = await downloader(job.inspection.result, job.media, {
+      const isAudio = job.mediaType === 'audio'
+      const output = await (isAudio ? audioDownloader : downloader)(job.inspection.result, job.media, {
         outputDir: downloadDir,
         signal: job.abortController.signal,
         onProgress: (progress = {}) => {
@@ -401,23 +416,26 @@ export function createApp({
 
       generatedPath = output?.path || ''
       if (job.abortController.signal.aborted) throw new ApiError('Download dibatalkan.', 409, 'ABORTED')
-      if (!output?.ok || output.audioVideoVerified !== true) {
-        throw new ApiError('Hasil download tidak lolos validasi audio dan video.', 500, 'OUTPUT_VALIDATION_FAILED')
+      const outputVerified = isAudio ? output?.audioVerified === true : output?.audioVideoVerified === true
+      if (!output?.ok || !outputVerified) {
+        throw new ApiError(isAudio ? 'Hasil download tidak lolos validasi audio.' : 'Hasil download tidak lolos validasi audio dan video.', 500, 'OUTPUT_VALIDATION_FAILED')
       }
       const filePath = resolve(output.path)
       const expectedPrefix = `${resolve(downloadDir)}${sep}`
-      if (!filePath.startsWith(expectedPrefix) || extname(filePath).toLowerCase() !== '.mp4' || !existsSync(filePath)) {
+      const expectedExtension = isAudio ? '.mp3' : '.mp4'
+      if (!filePath.startsWith(expectedPrefix) || extname(filePath).toLowerCase() !== expectedExtension || !existsSync(filePath)) {
         throw new ApiError('File hasil tidak valid atau tidak tersedia.', 500, 'OUTPUT_FILE_INVALID')
       }
 
       job.status = 'completed'
       job.progress = 100
       job.stage = 'complete'
-      job.message = 'Download selesai dan audio/video telah diverifikasi.'
+      job.message = isAudio ? 'Download audio selesai dan file MP3 telah diverifikasi.' : 'Download selesai dan audio/video telah diverifikasi.'
       job.filePath = filePath
-      job.fileName = safeMp4FileName(output.fileName || filePath.split(/[\\/]/).pop())
+      job.fileName = safeMediaFileName(output.fileName || filePath.split(/[\\/]/).pop(), isAudio ? 'mp3' : 'mp4')
       job.fileSize = output.formattedSize || null
-      job.audioVideoVerified = true
+      job.audioVideoVerified = isAudio ? false : true
+      job.audioVerified = isAudio ? true : false
       job.finishedAt = new Date().toISOString()
       job.expiresAt = Date.now() + fileTtlMs
     } catch (error) {
@@ -449,9 +467,10 @@ export function createApp({
 
   app.post('/api/download', requireKey, downloadLimiter, (req, res) => {
     const inspectId = String(req.body?.inspectId || '')
+    const mediaType = req.body?.mediaType || 'video'
     const formatIndex = Number(req.body?.formatIndex)
-    if (!inspectId || !Number.isInteger(formatIndex) || formatIndex < 1) {
-      return res.status(400).json({ error: { code: 'INVALID_DOWNLOAD_REQUEST', message: 'inspectId dan formatIndex wajib diisi.' } })
+    if (!inspectId || !['video', 'audio'].includes(mediaType) || (mediaType === 'video' && (!Number.isInteger(formatIndex) || formatIndex < 1))) {
+      return res.status(400).json({ error: { code: 'INVALID_DOWNLOAD_REQUEST', message: 'inspectId dan pilihan download yang valid wajib diisi.' } })
     }
 
     const inspection = inspections.get(inspectId)
@@ -459,7 +478,10 @@ export function createApp({
       inspections.delete(inspectId)
       return res.status(410).json({ error: { code: 'INSPECTION_EXPIRED', message: 'Hasil pemeriksaan sudah kedaluwarsa. Periksa URL lagi.' } })
     }
-    const media = inspection.choices[formatIndex - 1]
+    if (mediaType === 'audio' && (!['youtube', 'tiktok'].includes(inspection.platform) || !inspection.audioChoice)) {
+      return res.status(400).json({ error: { code: 'AUDIO_UNAVAILABLE', message: 'Pilihan audio tidak tersedia untuk tautan ini.' } })
+    }
+    const media = mediaType === 'audio' ? inspection.audioChoice : inspection.choices[formatIndex - 1]
     if (!media) return res.status(400).json({ error: { code: 'FORMAT_NOT_FOUND', message: 'Pilihan resolusi tidak ditemukan.' } })
 
     const waitingCount = queue.filter((job) => job.status === 'queued').length
@@ -474,6 +496,7 @@ export function createApp({
       stage: 'queued',
       message: 'Menunggu giliran download...',
       quality: media.quality || 'source',
+      mediaType,
       inspection,
       media,
       abortController: new AbortController(),
@@ -538,14 +561,15 @@ export function createApp({
       return res.status(410).json({ error: { code: 'FILE_EXPIRED', message: 'File sudah tidak tersedia. Silakan download ulang.' } })
     }
 
-    streamMp4Download(res, job.filePath, job.fileName, () => {
+    const extension = job.mediaType === 'audio' ? 'mp3' : 'mp4'
+    streamAttachmentDownload(res, job.filePath, job.fileName, extension, () => {
       // The HTTP response has been completely written by the server.
       job.downloadServedAt = new Date().toISOString()
     }, async () => {
       const deliveredPath = job.filePath
       if (!deliveredPath) return
 
-      // Wait until the source stream closes before removing the temporary MP4.
+      // Wait until the source stream closes before removing the temporary media file.
       // This also avoids Windows file-lock errors while the stream is open.
       await rm(deliveredPath, { force: true })
       job.filePath = null

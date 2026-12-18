@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f7fb">
-  <meta name="description" content="Dovia — downloader video sederhana. Tempel tautan, periksa kualitas, lalu unduh.">
-  <title>Dovia — Video Downloader</title>
+  <meta name="description" content="Dovia — downloader video dan audio sederhana. Tempel tautan, periksa, lalu unduh.">
+  <title>Dovia — Video & Audio Downloader</title>
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -26,11 +26,11 @@
 
     <main>
       <section class="page-intro" aria-labelledby="pageTitle">
-        <h1 id="pageTitle">Download video</h1>
+        <h1 id="pageTitle">Download video & audio</h1>
         <p>Tempel tautan, periksa kualitas, lalu unduh.</p>
       </section>
 
-      <section class="workspace" aria-label="Downloader video">
+      <section class="workspace" aria-label="Downloader video dan audio">
         <div class="input-card">
           <form id="inspectForm" novalidate>
             <label for="videoUrl">Link video</label>
@@ -88,7 +88,7 @@
             </div>
           </div>
 
-          <div class="format-list" id="formatList" role="group" aria-label="Pilihan download standar atau HD"></div>
+          <div class="format-list" id="formatList" role="group" aria-label="Pilihan download video atau audio"></div>
           <div class="result-actions">
             <button class="text-button" id="resetButton" type="button">Link lain</button>
           </div>
@@ -125,7 +125,7 @@
 
     <footer class="footer">
       <span>Dovia</span>
-      <span class="version-label" id="versionLabel">Web v1.2.0</span>
+      <span class="version-label" id="versionLabel">Web v1.3.0</span>
     </footer>
   </div>
 

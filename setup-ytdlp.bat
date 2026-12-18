@@ -113,14 +113,14 @@ if errorlevel 1 ffmpeg -version 2>nul
 
 :check_ffprobe
 echo.
-echo Memeriksa FFprobe untuk validasi audio-video...
+echo Memeriksa FFprobe untuk validasi file video dan audio...
 where ffprobe.exe >nul 2>&1
 if not errorlevel 1 goto :ffprobe_ok
 if exist "ffprobe.exe" goto :ffprobe_local
 
 echo PERINGATAN: ffprobe.exe belum ditemukan.
 echo Dovia memerlukan FFprobe agar file tidak dinyatakan berhasil
-echo sebelum dipastikan memiliki stream video DAN audio.
+echo sebelum dipastikan memiliki stream media yang sesuai (MP4 atau MP3).
 echo Instal paket FFmpeg lengkap, pastikan ffprobe.exe ada di PATH,
 echo atau letakkan ffprobe.exe di folder project ini.
 echo.
@@ -155,7 +155,7 @@ exit /b 0
 
 :manual_ffmpeg
 echo.
-echo Paket FFmpeg lengkap (ffmpeg.exe dan ffprobe.exe) diperlukan untuk download dan validasi audio-video.
+echo Paket FFmpeg lengkap (ffmpeg.exe dan ffprobe.exe) diperlukan untuk download MP3 serta validasi file MP4 dan MP3.
 echo Coba jalankan CMD sebagai pengguna biasa:
 echo winget install --id Gyan.FFmpeg --exact
 

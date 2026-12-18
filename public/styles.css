@@ -129,6 +129,8 @@ main { width: min(680px, calc(100% - 32px)); margin: 0 auto; flex: 1; padding: 5
 .quality-action:hover:not(:disabled) { border-color: #8caaf2; background: #f8faff; }
 .quality-action.hd { border-color: var(--blue); background: var(--blue); color: #fff; }
 .quality-action.hd:hover:not(:disabled) { border-color: var(--blue-dark); background: var(--blue-dark); }
+.quality-action.audio { grid-column: 1 / -1; min-height: 54px; border-color: #d9e3f3; background: #f8faff; color: #2859a8; }
+.quality-action.audio:hover:not(:disabled) { border-color: #8caaf2; background: #f0f5ff; }
 .quality-action:disabled { cursor: not-allowed; opacity: .52; background: #f4f6f9; color: #758197; }
 .result-actions {
   display: flex; justify-content: center; margin-top: 10px;

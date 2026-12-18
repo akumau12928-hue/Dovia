@@ -59,7 +59,9 @@ test('download cleanup removes yt-dlp sidecars and intermediates for one unique 
   const uuid = '123e4567-e89b-42d3-a456-426614174000'
   const otherUuid = '123e4567-e89b-42d3-a456-426614174001'
   const tempPath = join(outputDir, `.sample.part-${uuid}.mp4`)
+  const audioTempPath = join(outputDir, `.sample-audio.part-${uuid}.mp3`)
   const tempStem = tempPath.slice(0, -'.mp4'.length)
+  const audioTempSidecar = `${audioTempPath}.ytdl`
   const relatedArtifacts = [
     tempPath,
     `${tempPath}.part`,
@@ -68,21 +70,28 @@ test('download cleanup removes yt-dlp sidecars and intermediates for one unique 
     `${tempStem}.f137.mp4`,
     `${tempStem}.f140.m4a.part`,
   ]
+  const audioArtifacts = [audioTempPath, audioTempSidecar]
   const unrelatedTemp = join(outputDir, `.sample.part-${otherUuid}.mp4`)
   const completedPath = join(outputDir, 'sample.mp4')
+  const completedAudioPath = join(outputDir, 'sample-audio.mp3')
 
   await Promise.all([
     ...relatedArtifacts.map((path) => writeFile(path, 'temporary data')),
+    ...audioArtifacts.map((path) => writeFile(path, 'temporary audio data')),
     writeFile(unrelatedTemp, 'another job'),
     writeFile(completedPath, 'completed download'),
+    writeFile(completedAudioPath, 'completed audio'),
   ])
 
   const report = await cleanupDownloadArtifacts(tempPath)
   assert.deepEqual(report, { removed: relatedArtifacts.length, failed: 0 })
+  const audioReport = await cleanupDownloadArtifacts(audioTempPath)
+  assert.deepEqual(audioReport, { removed: audioArtifacts.length, failed: 0 })
 
-  for (const path of relatedArtifacts) {
+  for (const path of [...relatedArtifacts, ...audioArtifacts]) {
     await assert.rejects(readFile(path), { code: 'ENOENT' })
   }
   assert.equal(await readFile(unrelatedTemp, 'utf8'), 'another job')
   assert.equal(await readFile(completedPath, 'utf8'), 'completed download')
+  assert.equal(await readFile(completedAudioPath, 'utf8'), 'completed audio')
 })

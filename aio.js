@@ -366,9 +366,11 @@ function runYtDlpDownload(command, videoUrl, formatSelector, destination, extens
     '--js-runtimes', 'node',
     '--remote-components', 'ejs:npm',
     ...ytDlpCookieArgs(options),
-    '--format', formatSelector,
-    '--output', destination,
   ]
+  if (options.extractAudio === true) {
+    args.push('--extract-audio', '--audio-format', 'mp3', '--audio-quality', '192K', '--no-keep-video')
+  }
+  args.push('--format', formatSelector, '--output', destination)
   const ffmpegLocation = text(options.ffmpegPath || process.env.FFMPEG_PATH)
   if (ffmpegLocation) args.push('--ffmpeg-location', ffmpegLocation)
   if (extension && ['mp4', 'webm', 'mkv'].includes(extension)) {
@@ -933,6 +935,30 @@ export function getVideoChoices(result) {
   ))
 }
 
+function isAudioDownloadSupported(result) {
+  const source = String(result?.source || '').toLowerCase()
+  if (!['youtube', 'tiktok'].includes(source)) return false
+  try {
+    const host = new URL(result?.originalUrl).hostname.toLowerCase().replace(/^www\./, '')
+    if (source === 'youtube') return host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com')
+    return host === 'tiktok.com' || host.endsWith('.tiktok.com')
+  } catch {
+    return false
+  }
+}
+
+/** Return the single fixed MP3 option for supported audio platforms. */
+export function getAudioChoices(result) {
+  if (!result?.ok || !isAudioDownloadSupported(result)) return []
+  return [{
+    index: 0,
+    formatIndex: 1,
+    mediaType: 'audio',
+    quality: 'MP3 192 kbps',
+    extension: 'mp3',
+  }]
+}
+
 function chooseBestAudio(result) {
   const candidates = result.medias.filter((media) => media.audioAvailable && !media.videoAvailable && media.directUrl)
   return result.bestAudio?.directUrl ? result.bestAudio : candidates.sort((a, b) => resolutionScore(b) - resolutionScore(a))[0] || null
@@ -1276,6 +1302,37 @@ export async function validateAudioVideoFile(filePath, options = {}) {
   throw new DoviaScraperError('FFprobe tidak ditemukan. Instal FFmpeg lengkap (termasuk ffprobe.exe); file tidak akan ditandai berhasil tanpa validasi audio-video.', { code: 'FFPROBE_NOT_FOUND', cause: lastNotFound })
 }
 
+export async function validateAudioFile(filePath, options = {}) {
+  let lastNotFound
+  for (const command of ffprobeCandidates(options)) {
+    let metadata
+    try {
+      metadata = await runFfprobe(command, filePath, options)
+    } catch (error) {
+      if (error.code === 'FFPROBE_NOT_FOUND') { lastNotFound = error; continue }
+      throw error
+    }
+
+    const streams = Array.isArray(metadata.streams) ? metadata.streams : []
+    const audioStreams = streams.filter((stream) => stream.codec_type === 'audio')
+    if (!audioStreams.length) {
+      throw new DoviaScraperError('File hasil download tidak memiliki stream audio.', { code: 'OUTPUT_MISSING_AUDIO' })
+    }
+    const audioCodec = String(audioStreams[0].codec_name || '').toLowerCase()
+    if (audioCodec !== 'mp3') {
+      throw new DoviaScraperError('File hasil download bukan audio MP3 yang valid.', { code: 'OUTPUT_INVALID_AUDIO_FORMAT' })
+    }
+    return {
+      verified: true,
+      audioStreams: audioStreams.length,
+      audioCodec,
+      sampleRate: Number(audioStreams[0].sample_rate) || null,
+      channels: Number(audioStreams[0].channels) || null,
+    }
+  }
+  throw new DoviaScraperError('FFprobe tidak ditemukan. Instal FFmpeg lengkap (termasuk ffprobe.exe); file tidak akan ditandai berhasil tanpa validasi audio.', { code: 'FFPROBE_NOT_FOUND', cause: lastNotFound })
+}
+
 async function downloadWithFfmpeg(video, audio, destination, options = {}) {
   const args = ['-hide_banner', '-nostdin', '-y', '-loglevel', 'error', '-progress', 'pipe:2']
   const defaultReferer = options.referer || (String(options.source || '').toLowerCase() === 'youtube' ? 'https://www.youtube.com/' : '')
@@ -1356,6 +1413,73 @@ export async function downloadMedia(result, selectedMedia, options = {}) {
   } finally {
     // Remove yt-dlp sidecars/fragment files as well as the main temporary MP4
     // after both successful and failed downloads.
+    await cleanupDownloadArtifacts(tempPath)
+  }
+}
+
+/** Download the best available source audio and convert it to MP3 192 kbps. */
+export async function downloadAudioMedia(result, selectedMedia, options = {}) {
+  if (!result?.ok) throw new DoviaScraperError('Hasil scraping tidak valid.', { code: 'INVALID_RESULT' })
+  if (!isAudioDownloadSupported(result)) {
+    throw new DoviaScraperError('Audio Downloader hanya tersedia untuk YouTube dan TikTok.', { code: 'AUDIO_PLATFORM_UNSUPPORTED' })
+  }
+  if (selectedMedia?.mediaType !== 'audio' || selectedMedia?.extension !== 'mp3') {
+    throw new DoviaScraperError('Pilihan format audio tidak valid.', { code: 'INVALID_FORMAT' })
+  }
+
+  const outputDir = resolve(options.outputDir || resolve(MODULE_DIR, 'downloads'))
+  await mkdir(outputDir, { recursive: true })
+  const baseName = safeFilePart(options.fileName || result.title || 'audio')
+  const tempPath = resolve(outputDir, `.${baseName}.part-${randomUUID()}.mp3`)
+  const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {}
+  let lastNotFound
+
+  try {
+    let downloaded = false
+    for (const command of ytDlpCandidates(options)) {
+      try {
+        await runYtDlpDownload(command, result.originalUrl, 'bestaudio/best', tempPath, 'mp3', {
+          ...options,
+          extractAudio: true,
+          duration: result.duration,
+          onProgress,
+        })
+        downloaded = true
+        break
+      } catch (error) {
+        if (error.code === 'YTDLP_NOT_FOUND') {
+          lastNotFound = error
+          continue
+        }
+        throw error
+      }
+    }
+    if (!downloaded) {
+      throw new DoviaScraperError('yt-dlp tidak ditemukan saat proses download audio. Jalankan setup-ytdlp.bat.', { code: 'YTDLP_NOT_FOUND', cause: lastNotFound })
+    }
+
+    const { stat } = await import('node:fs/promises')
+    const fileStat = await stat(tempPath)
+    if (!fileStat.size) throw new DoviaScraperError('File hasil download kosong.', { code: 'EMPTY_DOWNLOAD' })
+
+    onProgress({ percent: 96, stage: 'validation', message: 'Memvalidasi file MP3...' })
+    const audioValidation = await validateAudioFile(tempPath, options)
+    const committed = await commitDownloadedFile(tempPath, outputDir, baseName, 'mp3')
+    onProgress({ percent: 100, stage: 'complete' })
+    return {
+      ok: true,
+      path: committed.path,
+      fileName: committed.fileName,
+      bytes: fileStat.size,
+      formattedSize: bytes(fileStat.size),
+      quality: 'MP3 192 kbps',
+      extension: 'mp3',
+      audioVerified: audioValidation.verified,
+      streams: audioValidation,
+      usedYtDlp: true,
+      usedFfmpeg: true,
+    }
+  } finally {
     await cleanupDownloadArtifacts(tempPath)
   }
 }

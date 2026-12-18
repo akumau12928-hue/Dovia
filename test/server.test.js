@@ -73,11 +73,16 @@ test('API inspects, queues, reports progress, and serves a validated MP4 file', 
   assert.doesNotMatch(homeHtml, /formatCount|Pilih kualitas video.*format/i)
   const cssResponse = await fetch(`${baseUrl}/styles.css`)
   assert.equal(cssResponse.status, 200)
-  assert.match(await cssResponse.text(), /@media \(max-width: 700px\)/)
+  const styles = await cssResponse.text()
+  assert.match(styles, /@media \(max-width: 700px\)/)
+  assert.match(styles, /\.quality-action\.audio\s*\{\s*grid-column:\s*1\s*\/\s*-1/)
   const appScriptResponse = await fetch(`${baseUrl}/app.js`)
   assert.equal(appScriptResponse.status, 200)
   const appScript = await appScriptResponse.text()
   assert.match(appScript, /Download HD/)
+  assert.match(appScript, /Download Audio/)
+  assert.match(appScript, /state\.inspection\?\.audioAvailable/)
+  assert.match(appScript, /\['youtube', 'tiktok'\]/)
   assert.match(appScript, /navigator\.clipboard\.readText\(\)/)
   assert.match(appScript, /updatePasteButton/)
   assert.match(appScript, /Hapus tautan/)
@@ -152,6 +157,123 @@ test('API inspects, queues, reports progress, and serves a validated MP4 file', 
   assert.equal(existsSync(generatedDownloadPath), false, 'temporary MP4 should be removed after a complete response')
   const reusedToken = await fetch(`${baseUrl}${tokenPayload.url}`)
   assert.equal(reusedToken.status, 404)
+})
+
+test('API downloads and serves a validated MP3 for YouTube audio mode', async (t) => {
+  const tempRoot = await mkdtemp(join(tmpdir(), 'dovia-audio-api-test-'))
+  const downloadDir = join(tempRoot, 'downloads')
+  let generatedAudioPath = ''
+  const app = createApp({
+    accessKey: ACCESS_KEY,
+    downloadDir,
+    scraper: async (url) => ({
+      ok: true,
+      source: 'youtube',
+      title: 'Demo audio',
+      originalUrl: url,
+      medias: [{ index: 0, quality: '720p', extension: 'mp4', directUrl: 'https://media.invalid/private', videoAvailable: true, audioAvailable: true }],
+    }),
+    choicesBuilder: (result) => result.medias,
+    downloader: async () => assert.fail('Audio request must not call the video downloader'),
+    audioDownloader: async (_result, media, options) => {
+      assert.equal(media.extension, 'mp3')
+      assert.equal(media.quality, 'MP3 192 kbps')
+      await mkdir(options.outputDir, { recursive: true })
+      const path = join(options.outputDir, 'demo-audio.mp3')
+      generatedAudioPath = path
+      await writeFile(path, Buffer.from('test-mp3-content'))
+      options.onProgress({ percent: 75, stage: 'download', speed: '1MiB/s', eta: '1s' })
+      return { ok: true, path, fileName: 'demo-audio.mp3', formattedSize: '16 B', audioVerified: true }
+    },
+    maxConcurrentDownloads: 1,
+  })
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise((resolve) => server.once('listening', resolve))
+  const baseUrl = `http://127.0.0.1:${server.address().port}`
+  const headers = { 'content-type': 'application/json', 'x-dovia-key': ACCESS_KEY }
+
+  t.after(async () => {
+    app.locals.close()
+    await new Promise((resolve) => server.close(resolve))
+    await rm(tempRoot, { recursive: true, force: true })
+  })
+
+  const inspectedResponse = await fetch(`${baseUrl}/api/inspect`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ url: 'https://www.youtube.com/watch?v=abcdefghijk' }),
+  })
+  assert.equal(inspectedResponse.status, 200)
+  const inspected = await inspectedResponse.json()
+  assert.equal(inspected.audioAvailable, true)
+
+  const createdResponse = await fetch(`${baseUrl}/api/download`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ inspectId: inspected.inspectId, mediaType: 'audio' }),
+  })
+  assert.equal(createdResponse.status, 202)
+  const createdJob = await createdResponse.json()
+  assert.equal(createdJob.mediaType, 'audio')
+
+  let job
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    job = await fetch(`${baseUrl}/api/jobs/${createdJob.id}`, { headers }).then((response) => response.json())
+    if (job.status === 'completed' || job.status === 'failed') break
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(job.status, 'completed')
+  assert.equal(job.audioVerified, true)
+
+  const token = await fetch(`${baseUrl}/api/jobs/${createdJob.id}/file-token`, { method: 'POST', headers }).then((response) => response.json())
+  const fileResponse = await fetch(`${baseUrl}${token.url}`)
+  assert.equal(fileResponse.status, 200)
+  assert.equal(fileResponse.headers.get('content-type'), 'audio/mpeg')
+  assert.match(fileResponse.headers.get('content-disposition') || '', /attachment; filename="demo-audio\.mp3"/)
+  assert.equal(Buffer.from(await fileResponse.arrayBuffer()).toString(), 'test-mp3-content')
+
+  for (let attempt = 0; attempt < 30 && existsSync(generatedAudioPath); attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(existsSync(generatedAudioPath), false, 'temporary MP3 should be removed after delivery')
+})
+
+test('Instagram inspection hides audio and the API rejects forged audio requests', async (t) => {
+  const app = createApp({
+    accessKey: ACCESS_KEY,
+    scraper: async (url) => ({
+      ok: true,
+      source: 'instagram',
+      title: 'Instagram video',
+      originalUrl: url,
+      medias: [{ index: 0, quality: '720p', extension: 'mp4', directUrl: 'https://media.invalid/instagram', videoAvailable: true, audioAvailable: true }],
+    }),
+    choicesBuilder: (result) => result.medias,
+    // Even a misconfigured choice builder cannot authorize Instagram audio.
+    audioChoicesBuilder: () => [{ mediaType: 'audio', quality: 'MP3 192 kbps', extension: 'mp3' }],
+  })
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise((resolve) => server.once('listening', resolve))
+  const baseUrl = `http://127.0.0.1:${server.address().port}`
+  const headers = { 'content-type': 'application/json', 'x-dovia-key': ACCESS_KEY }
+
+  t.after(async () => {
+    app.locals.close()
+    await new Promise((resolve) => server.close(resolve))
+  })
+
+  const inspectedResponse = await fetch(`${baseUrl}/api/inspect`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ url: 'https://www.instagram.com/reel/abc123/' }),
+  })
+  assert.equal(inspectedResponse.status, 200)
+  const inspected = await inspectedResponse.json()
+  assert.equal(inspected.audioAvailable, false)
+
+  const forgedAudioRequest = await fetch(`${baseUrl}/api/download`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ inspectId: inspected.inspectId, mediaType: 'audio' }),
+  })
+  assert.equal(forgedAudioRequest.status, 400)
+  assert.equal((await forgedAudioRequest.json()).error.code, 'AUDIO_UNAVAILABLE')
 })
 
 

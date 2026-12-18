@@ -3,7 +3,7 @@ import { basename, dirname, extname, resolve } from 'node:path'
 
 const UUID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 const DOVIA_TEMP_FILE_PATTERN = new RegExp(
-  `^\\..+\\.part-${UUID_PATTERN}(?:\\.mp4(?:\\.(?:part|ytdl|part-Frag\\d+))?|\\.f\\d+\\.(?:mp4|m4a|webm|opus)(?:\\.(?:part|ytdl))?)$`,
+  `^\\..+\\.part-${UUID_PATTERN}(?:\\.(?:mp4|mp3)(?:\\.(?:part|ytdl|part-Frag\\d+))?|\\.f\\d+\\.(?:mp4|m4a|webm|opus)(?:\\.(?:part|ytdl))?)$`,
   'i',
 )
 
@@ -49,7 +49,7 @@ export async function cleanupDownloadArtifacts(tempPath) {
 
 /**
  * Remove only old temporary files created by Dovia's download pipeline.
- * Completed user-facing MP4 files and unrelated files are never touched.
+ * Completed user-facing MP4/MP3 files and unrelated files are never touched.
  */
 export async function cleanupStaleTemporaryFiles(directory, { maxAgeMs = 24 * 60 * 60 * 1000, now = Date.now() } = {}) {
   const outputDir = resolve(directory)

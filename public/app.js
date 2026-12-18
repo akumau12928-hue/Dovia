@@ -117,7 +117,7 @@ function renderFormats(formats) {
   const standardFormat = ordered[1] || bestFormat
   const standardFallback = ordered.length === 1
 
-  el.formatList.append(
+  const actions = [
     createQualityAction({
       label: 'Download',
       format: standardFormat,
@@ -131,7 +131,21 @@ function renderFormats(formats) {
       format: bestFormat,
       variant: 'hd',
     }),
-  )
+  ]
+
+  // Audio is available only after Inspect confirms a YouTube or TikTok link.
+  // Instagram video downloads keep the existing two-button layout unchanged.
+  if (state.inspection?.audioAvailable && ['youtube', 'tiktok'].includes(state.inspection.platform)) {
+    const audioButton = document.createElement('button')
+    audioButton.type = 'button'
+    audioButton.className = 'quality-action audio'
+    audioButton.textContent = 'Download Audio'
+    audioButton.setAttribute('aria-label', 'Download Audio MP3')
+    audioButton.addEventListener('click', () => startDownload({ formatIndex: 1 }, audioButton, 'audio'))
+    actions.push(audioButton)
+  }
+
+  el.formatList.append(...actions)
 }
 
 function renderInspection(data) {
@@ -216,11 +230,14 @@ function jobStatusLabel(status) {
 
 function renderJob(job) {
   state.job = job
+  const isAudio = job.mediaType === 'audio'
+  const mediaLabel = isAudio ? 'audio' : 'video'
+  const fileLabel = isAudio ? 'MP3' : 'MP4'
   openDownloadDialog()
-  el.jobHeading.textContent = job.status === 'completed' ? 'Mengirim video ke browser' : job.status === 'failed' ? 'Download gagal' : job.status === 'cancelled' ? 'Download dibatalkan' : 'Download sedang berjalan'
+  el.jobHeading.textContent = job.status === 'completed' ? `Mengirim ${mediaLabel} ke browser` : job.status === 'failed' ? 'Download gagal' : job.status === 'cancelled' ? 'Download dibatalkan' : `Download ${mediaLabel} sedang berjalan`
   el.jobStatus.textContent = jobStatusLabel(job.status)
   el.jobStatus.className = `job-status ${job.status}`
-  el.jobMessage.textContent = job.error?.message || (job.status === 'completed' ? 'Menyiapkan file MP4 untuk unduhan browser...' : job.message || 'Memproses video...')
+  el.jobMessage.textContent = job.error?.message || (job.status === 'completed' ? `Menyiapkan file ${fileLabel} untuk unduhan browser...` : job.message || `Memproses ${mediaLabel}...`)
   const percent = Math.max(0, Math.min(100, Number(job.progress) || 0))
   el.progressFill.style.width = `${percent}%`
   el.progressTrack.setAttribute('aria-valuenow', String(Math.round(percent)))
@@ -237,7 +254,7 @@ function renderJob(job) {
     el.progressFill.style.width = '100%'
     el.progressTrack.setAttribute('aria-valuenow', '100')
     el.progressPercent.textContent = '100%'
-    el.jobFootnote.textContent = 'Video sudah siap. Mengirim file MP4 langsung ke unduhan browser...'
+    el.jobFootnote.textContent = `${isAudio ? 'Audio' : 'Video'} sudah siap. Mengirim file ${fileLabel} langsung ke unduhan browser...`
     void startAutomaticDownload(job)
   } else if (job.status === 'failed') {
     el.jobFootnote.textContent = `Kode error: ${job.error?.code || 'DOWNLOAD_FAILED'}. Kamu bisa menutup popup dan mencoba lagi.`
@@ -249,14 +266,15 @@ function renderJob(job) {
   }
 }
 
-async function waitForFileDelivery(jobId) {
+async function waitForFileDelivery(jobId, mediaType = 'video') {
+  const fileLabel = mediaType === 'audio' ? 'MP3' : 'MP4'
   const deadline = Date.now() + 5 * 60_000
   while (Date.now() < deadline) {
     await new Promise((resolve) => { state.deliveryTimer = setTimeout(resolve, 650) })
     state.deliveryTimer = null
     const latest = await apiRequest(`/api/jobs/${encodeURIComponent(jobId)}`)
     if (latest.downloadServed) {
-      el.jobMessage.textContent = 'File MP4 berhasil dikirim ke browser.'
+      el.jobMessage.textContent = `File ${fileLabel} berhasil dikirim ke browser.`
       el.jobFootnote.textContent = 'Selesai. Periksa unduhan browser atau folder Download perangkat.'
       scheduleDialogClose(650)
       return
@@ -271,17 +289,18 @@ async function startAutomaticDownload(job) {
   if (!job?.id || state.autoDownloadJobId === job.id || state.isAutoDownloading) return
   state.autoDownloadJobId = job.id
   state.isAutoDownloading = true
-  el.jobFootnote.textContent = 'Menyiapkan file MP4 untuk browser...'
+  const fileLabel = job.mediaType === 'audio' ? 'MP3' : 'MP4'
+  el.jobFootnote.textContent = `Menyiapkan file ${fileLabel} untuk browser...`
 
   try {
     const result = await apiRequest(`/api/jobs/${encodeURIComponent(job.id)}/file-token`, { method: 'POST' })
-    // Navigate to an attachment endpoint. The server responds with video/mp4 and
-    // Content-Disposition: attachment, so the browser downloads the MP4 itself.
+    // Navigate to an attachment endpoint. The server responds with the right
+    // media MIME type and Content-Disposition so the browser saves the file.
     // The endpoint URL is never used as a filename or as a text file.
     window.location.assign(new URL(result.url, window.location.href).href)
-    el.jobMessage.textContent = 'Unduhan MP4 sedang dikirim ke browser.'
+    el.jobMessage.textContent = `Unduhan ${fileLabel} sedang dikirim ke browser.`
     el.jobFootnote.textContent = 'Browser akan menampilkan unduhan sesuai tampilan bawaan perangkat.'
-    void waitForFileDelivery(job.id).catch((error) => {
+    void waitForFileDelivery(job.id, job.mediaType).catch((error) => {
       el.jobFootnote.textContent = `File sudah disiapkan. Periksa unduhan browser. (${error.message})`
       scheduleDialogClose(1800)
     })
@@ -345,7 +364,7 @@ async function checkServer() {
     const health = await apiRequest('/api/health')
     state.health = health
     setApiStatus('online', health.requiresAccessKey ? 'Server online · akses terbatas' : 'Server online')
-    el.versionLabel.textContent = `Web v${health.version || '1.2.0'}`
+    el.versionLabel.textContent = `Web v${health.version || '1.3.0'}`
     el.accessCard.hidden = !health.requiresAccessKey
     if (health.requiresAccessKey && !state.accessKey) {
       el.accessCard.hidden = false
@@ -359,7 +378,7 @@ async function checkServer() {
   }
 }
 
-async function startDownload(format, button) {
+async function startDownload(format, button, mediaType = 'video') {
   if (!state.inspection || state.isStartingDownload || !format) return
   state.isStartingDownload = true
   setButtonLoading(button, true, 'Menyiapkan...')
@@ -369,7 +388,11 @@ async function startDownload(format, button) {
   try {
     const result = await apiRequest('/api/download', {
       method: 'POST',
-      body: JSON.stringify({ inspectId: state.inspection.inspectId, formatIndex: format.formatIndex }),
+      body: JSON.stringify({
+        inspectId: state.inspection.inspectId,
+        mediaType,
+        ...(mediaType === 'video' ? { formatIndex: format.formatIndex } : {}),
+      }),
     })
     state.pollFailures = 0
     renderJob(result)
