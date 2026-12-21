@@ -2,6 +2,7 @@ import { readdir, lstat, rm } from 'node:fs/promises'
 import { basename, dirname, extname, resolve } from 'node:path'
 
 const UUID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+const DOVIA_IMAGE_DIR_PATTERN = new RegExp(`^\\.dovia-images-${UUID_PATTERN}$`, 'i')
 const DOVIA_TEMP_FILE_PATTERN = new RegExp(
   `^\\..+\\.part-${UUID_PATTERN}(?:\\.(?:mp4|mp3)(?:\\.(?:part|ytdl|part-Frag\\d+))?|\\.f\\d+\\.(?:mp4|m4a|webm|opus)(?:\\.(?:part|ytdl))?)$`,
   'i',
@@ -37,7 +38,7 @@ export async function cleanupDownloadArtifacts(tempPath) {
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.startsWith(`${tempStem}.`) || !isDoviaTemporaryArtifact(entry.name)) continue
     try {
-      await rm(resolve(outputDir, entry.name), { force: true })
+      await rm(resolve(outputDir, entry.name), { force: true, maxRetries: 6, retryDelay: 250 })
       removed += 1
     } catch (error) {
       if (error?.code !== 'ENOENT') failed += 1
@@ -71,18 +72,21 @@ export async function cleanupStaleTemporaryFiles(directory, { maxAgeMs = 24 * 60
   let failed = 0
 
   for (const entry of entries) {
-    if (!entry.isFile() || !isDoviaTemporaryArtifact(entry.name)) continue
+    const isImageJobDirectory = entry.isDirectory() && DOVIA_IMAGE_DIR_PATTERN.test(entry.name)
+    const isPartialDownload = entry.isFile() && isDoviaTemporaryArtifact(entry.name)
+    if (!isImageJobDirectory && !isPartialDownload) continue
     scanned += 1
 
-    const filePath = resolve(outputDir, entry.name)
+    const artifactPath = resolve(outputDir, entry.name)
     try {
-      const fileStat = await lstat(filePath)
-      if (!fileStat.isFile() || now - fileStat.mtimeMs < ageLimitMs) {
+      const artifactStat = await lstat(artifactPath)
+      const expectedType = isImageJobDirectory ? artifactStat.isDirectory() : artifactStat.isFile()
+      if (!expectedType || now - artifactStat.mtimeMs < ageLimitMs) {
         skipped += 1
         continue
       }
 
-      await rm(filePath, { force: true })
+      await rm(artifactPath, { recursive: isImageJobDirectory, force: true, maxRetries: 8, retryDelay: 250 })
       removed += 1
     } catch (error) {
       if (error?.code === 'ENOENT') continue

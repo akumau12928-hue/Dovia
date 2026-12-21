@@ -5,6 +5,7 @@ import { mkdir, rm } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { doviaDl, getVideoChoices, getAudioChoices, downloadMedia, downloadAudioMedia } from './aio.js'
+import { inspectImageLink, downloadImageCollection, createImageArchive, validateImageFile } from './image-downloader.js'
 import { cleanupStaleTemporaryFiles } from './temp-cleanup.js'
 
 const ROOT_DIR = fileURLToPath(new URL('.', import.meta.url))
@@ -12,7 +13,7 @@ const DEFAULT_DOWNLOAD_DIR = resolve(ROOT_DIR, 'downloads')
 const DEFAULT_TEMP_FILE_TTL_MS = 24 * 60 * 60 * 1000
 const TEMP_FILE_CLEANUP_INTERVAL_MS = 60 * 60 * 1000
 const PUBLIC_DIR = resolve(ROOT_DIR, 'public')
-const APP_VERSION = '1.3.0'
+const APP_VERSION = '1.4.0'
 
 function loadEnvFile() {
   const envPath = resolve(ROOT_DIR, '.env')
@@ -104,6 +105,59 @@ export function validateSupportedVideoUrl(input) {
   return { url: url.toString(), platform }
 }
 
+/** Accept supported video/audio links and image posts without adding a mode selector. */
+export function validateSupportedMediaUrl(input) {
+  if (typeof input !== 'string' || !input.trim() || input.length > 4096) {
+    throw new ApiError('URL media wajib diisi dan maksimal 4096 karakter.', 400, 'INVALID_URL')
+  }
+
+  let url
+  try {
+    url = new URL(input.trim())
+  } catch {
+    throw new ApiError('Format URL tidak valid.', 400, 'INVALID_URL')
+  }
+
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port) {
+    throw new ApiError('Gunakan URL HTTP/HTTPS publik tanpa kredensial atau port khusus.', 400, 'INVALID_URL')
+  }
+
+  const host = url.hostname.toLowerCase().replace(/^www\./, '')
+  if (!host || host === 'localhost' || host.endsWith('.local') || /^\d+(?:\.\d+){3}$/.test(host)) {
+    throw new ApiError('Host URL tidak diizinkan.', 400, 'UNSUPPORTED_HOST')
+  }
+
+  const isHost = (domain) => host === domain || host.endsWith(`.${domain}`)
+  let platform = ''
+  let mediaHint = 'video'
+
+  if (host === 'youtu.be' || isHost('youtube.com')) {
+    const isShort = host === 'youtu.be' && url.pathname.split('/').filter(Boolean).length >= 1
+    const isVideoPath = /^\/(watch|shorts\/|live\/|embed\/)/i.test(url.pathname)
+    if (!isShort && !isVideoPath) throw new ApiError('URL YouTube harus berupa link video, Shorts, atau live.', 400, 'INVALID_MEDIA_URL')
+    platform = 'youtube'
+  } else if (isHost('tiktok.com')) {
+    const rawHost = url.hostname.toLowerCase()
+    const isShortShareHost = ['vm.tiktok.com', 'vt.tiktok.com'].includes(rawHost)
+    const isShortSharePath = isShortShareHost && /^\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)
+    const isPhotoPath = /^\/@[^/]+\/photo\/\d+/i.test(url.pathname) || /^\/photo\/\d+/i.test(url.pathname)
+    const isVideoPath = /^\/@[^/]+\/video\/\d+/i.test(url.pathname) || /^\/video\/\d+/i.test(url.pathname)
+    const isGenericShortPath = /^\/t\/[A-Za-z0-9_-]+\/?$/i.test(url.pathname)
+    if (!isShortSharePath && !isPhotoPath && !isVideoPath && !isGenericShortPath) throw new ApiError('URL TikTok harus berupa tautan post foto atau video.', 400, 'INVALID_MEDIA_URL')
+    platform = 'tiktok'
+    mediaHint = isPhotoPath ? 'image' : isVideoPath ? 'video' : 'unknown'
+  } else if (isHost('instagram.com') || isHost('instagr.am')) {
+    if (/^\/p\//i.test(url.pathname)) mediaHint = 'post'
+    else if (/^\/(?:reel|reels|tv)\//i.test(url.pathname)) mediaHint = 'video'
+    else throw new ApiError('URL Instagram harus berupa post, carousel, atau Reel.', 400, 'INVALID_MEDIA_URL')
+    platform = 'instagram'
+  } else {
+    throw new ApiError('Platform belum didukung. Gunakan YouTube, TikTok, atau Instagram.', 400, 'UNSUPPORTED_PLATFORM')
+  }
+
+  return { url: url.toString(), platform, mediaHint }
+}
+
 function safeMessage(error) {
   const message = String(error?.message || 'Terjadi kesalahan pada server.')
     .replace(/https?:\/\/[^\s\"'<>]+/gi, '[URL]')
@@ -111,8 +165,15 @@ function safeMessage(error) {
   return message.length > 500 ? `${message.slice(0, 497)}...` : message
 }
 
+const ALLOWED_FILE_EXTENSIONS = new Set(['mp3', 'mp4', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'zip'])
+const CONTENT_TYPES = Object.freeze({
+  mp3: 'audio/mpeg', mp4: 'video/mp4', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+  png: 'image/png', webp: 'image/webp', gif: 'image/gif', zip: 'application/zip',
+})
+
 function safeMediaFileName(input, extension = 'mp4') {
-  const normalizedExtension = extension === 'mp3' ? 'mp3' : 'mp4'
+  const requestedExtension = String(extension || 'mp4').toLowerCase().replace(/^\./, '')
+  const normalizedExtension = ALLOWED_FILE_EXTENSIONS.has(requestedExtension) ? requestedExtension : 'mp4'
   const fallback = `Dovia.${normalizedExtension}`
   const raw = String(input || fallback).replace(/\\/g, '/').split('/').pop() || fallback
   const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim()
@@ -122,6 +183,22 @@ function safeMediaFileName(input, extension = 'mp4') {
     .slice(0, 120)
   const safeStem = stem && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(stem) ? stem : 'Dovia'
   return `${safeStem}.${normalizedExtension}`
+}
+
+function safeCreatorName(author) {
+  // Metadata may contain a lone UTF-16 surrogate from a third-party extractor.
+  // Remove malformed code units before building either attachment or ZIP names.
+  const cleaned = String(author || '')
+    .trim()
+    .normalize('NFC')
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
+    .replace(/([-_])[-_]+/g, '$1')
+  const fileName = safeMediaFileName(`${cleaned || 'Dovia'}.jpg`, 'jpg')
+  return fileName.slice(0, -4) || 'Dovia'
+}
+
+function imageAttachmentName(creatorName, index, extension) {
+  return safeMediaFileName(`${creatorName}_${String(index + 1).padStart(2, '0')}.${extension}`, extension)
 }
 
 function encodeRFC5987(value) {
@@ -138,7 +215,7 @@ function streamAttachmentDownload(res, filePath, fileName, extension, onResponse
     const stream = createReadStream(filePath)
 
     res.status(200)
-    res.setHeader('Content-Type', extension === 'mp3' ? 'audio/mpeg' : 'video/mp4')
+    res.setHeader('Content-Type', CONTENT_TYPES[extension] || 'application/octet-stream')
     res.setHeader('Content-Disposition', `attachment; filename=\"${asciiName}\"; filename*=UTF-8''${encodedName}`)
     res.setHeader('Content-Length', String(size))
     res.setHeader('Cache-Control', 'private, no-store, max-age=0')
@@ -195,6 +272,13 @@ function toPublicJob(job) {
     eta: job.eta,
     quality: job.quality,
     mediaType: job.mediaType || 'video',
+    downloadTarget: job.mediaType === 'image' ? job.downloadTarget : undefined,
+    requestedImageIndex: job.mediaType === 'image' ? job.requestedImageIndex : undefined,
+    imageFiles: job.status === 'completed' && job.mediaType === 'image'
+      ? job.imageFiles.map(({ index, fileName, size, extension, width, height }) => ({ index, fileName, size, extension, width, height }))
+      : undefined,
+    archiveName: job.status === 'completed' && job.mediaType === 'image' ? job.archiveName : undefined,
+    archiveSize: job.status === 'completed' && job.mediaType === 'image' ? job.archiveSize : undefined,
     fileName: job.status === 'completed' ? job.fileName : undefined,
     fileSize: job.status === 'completed' ? job.fileSize : undefined,
     audioVideoVerified: job.status === 'completed' ? job.audioVideoVerified : undefined,
@@ -250,6 +334,9 @@ export function createApp({
   audioChoicesBuilder = getAudioChoices,
   downloader = downloadMedia,
   audioDownloader = downloadAudioMedia,
+  imageInspector = inspectImageLink,
+  imageDownloader = downloadImageCollection,
+  imageArchiveBuilder = createImageArchive,
   downloadDir = DEFAULT_DOWNLOAD_DIR,
   accessKey = configuredAccessKey(),
   maxConcurrentDownloads = envInt('MAX_CONCURRENT_DOWNLOADS', 1, 1, 3),
@@ -257,6 +344,7 @@ export function createApp({
   maxConcurrentInspections = envInt('MAX_CONCURRENT_INSPECTIONS', 2, 1, 5),
   inspectTtlMs = envInt('INSPECT_TTL_MINUTES', 20, 1, 120) * 60_000,
   fileTtlMs = envInt('DOWNLOAD_TTL_MINUTES', 30, 5, 240) * 60_000,
+  imageCleanupDelayMs = 60_000,
   tempFileTtlMs = DEFAULT_TEMP_FILE_TTL_MS,
 } = {}) {
   const app = express()
@@ -312,24 +400,51 @@ export function createApp({
     res.once('close', abortInspectionIfDisconnected)
 
     try {
-      const { url, platform } = validateSupportedVideoUrl(req.body?.url)
+      const { url, platform, mediaHint } = validateSupportedMediaUrl(req.body?.url)
       if (activeInspections >= maxConcurrentInspections) {
         return res.status(429).json({ error: { code: 'INSPECTION_BUSY', message: 'Pemeriksaan sedang penuh. Coba lagi sebentar.' } })
       }
 
       activeInspections += 1
       let result
+      let imageResult = null
+      let imageInspectionError = null
       try {
-        result = await scraper(url, {
-          requestTimeoutMs: 60_000,
-          retries: 1,
-          signal: inspectionController.signal,
-          logger: (entry) => {
-            // Never log media URLs, request headers, or cookies.
-            const level = ['error', 'warn'].includes(entry?.level) ? entry.level : 'info'
-            console[level === 'error' ? 'error' : 'log'](`[Dovia:${level}] ${String(entry?.message || 'scraper event').slice(0, 180)}${entry?.code ? ` (${entry.code})` : ''}`)
-          },
-        })
+        const shouldInspectImage = (platform === 'instagram' && mediaHint === 'post')
+          || (platform === 'tiktok' && ['image', 'unknown'].includes(mediaHint))
+        if (shouldInspectImage) {
+          try {
+            imageResult = await imageInspector(platform, url, {
+              timeoutMs: 90_000,
+              signal: inspectionController.signal,
+            })
+          } catch (error) {
+            if (inspectionController.signal.aborted || error?.code === 'ABORTED') throw error
+            // TikTok short links and Instagram /p/ links may resolve to video.
+            // Try the existing video engine before surfacing an extractor error.
+            imageInspectionError = error
+            if (platform === 'tiktok' && mediaHint === 'image') throw error
+          }
+        }
+
+        if (!imageResult || imageResult.mediaType === 'video') {
+          try {
+            result = await scraper(url, {
+              requestTimeoutMs: 60_000,
+              retries: 1,
+              signal: inspectionController.signal,
+              logger: (entry) => {
+                // Never log media URLs, request headers, or cookies.
+                const level = ['error', 'warn'].includes(entry?.level) ? entry.level : 'info'
+                console[level === 'error' ? 'error' : 'log'](`[Dovia:${level}] ${String(entry?.message || 'scraper event').slice(0, 180)}${entry?.code ? ` (${entry.code})` : ''}`)
+              },
+            })
+          } catch (error) {
+            if (imageInspectionError) throw imageInspectionError
+            throw error
+          }
+          if (!result?.ok && imageInspectionError) throw imageInspectionError
+        }
       } finally {
         activeInspections -= 1
       }
@@ -337,11 +452,40 @@ export function createApp({
       // The browser may have closed the connection while the inspection was running.
       if (inspectionController.signal.aborted || res.destroyed) return
 
+      if (imageResult?.mediaType === 'mixed') {
+        return res.status(422).json({ error: { code: 'MIXED_CAROUSEL_UNSUPPORTED', message: 'Carousel yang mencampur foto dan video belum didukung. Gunakan postingan yang berisi gambar saja.' } })
+      }
+
+      if (imageResult?.mediaType === 'image') {
+        const inspectId = randomUUID()
+        const imageInfo = { url, platform, metadata: imageResult }
+        inspections.set(inspectId, {
+          mediaType: 'image', imageInfo, platform, createdAt: Date.now(), expiresAt: Date.now() + inspectTtlMs,
+        })
+        return res.json({
+          inspectId,
+          platform,
+          mediaType: 'image',
+          title: imageResult.title || 'Tanpa judul',
+          author: imageResult.author || null,
+          thumbnail: imageResult.thumbnail || imageResult.images?.[0]?.previewUrl || null,
+          imageCount: imageResult.images.length,
+          images: imageResult.images.map((image, index) => ({
+            index,
+            width: image.width || null,
+            height: image.height || null,
+            extension: image.extension || 'jpg',
+            previewUrl: image.previewUrl || null,
+          })),
+          expiresAt: new Date(Date.now() + inspectTtlMs).toISOString(),
+        })
+      }
+
       if (!result?.ok) {
         return res.status(422).json({
           error: {
             code: result?.code || 'INSPECTION_FAILED',
-            message: result?.why || 'Tidak dapat membaca video dari URL tersebut.',
+            message: result?.why || 'Tidak dapat membaca media dari URL tersebut.',
             retryable: Boolean(result?.retryable),
             fallbackCode: result?.fallbackCode || undefined,
           },
@@ -361,7 +505,7 @@ export function createApp({
       const audioChoice = Array.isArray(audioChoices) ? audioChoices[0] || null : null
 
       const inspectId = randomUUID()
-      inspections.set(inspectId, { result, choices, audioChoice, platform, createdAt: Date.now(), expiresAt: Date.now() + inspectTtlMs })
+      inspections.set(inspectId, { mediaType: 'video', result, choices, audioChoice, platform, createdAt: Date.now(), expiresAt: Date.now() + inspectTtlMs })
       return res.json({
         inspectId,
         platform,
@@ -401,47 +545,118 @@ export function createApp({
       job.message = 'Menyiapkan download...'
       job.startedAt = new Date().toISOString()
       const isAudio = job.mediaType === 'audio'
-      const output = await (isAudio ? audioDownloader : downloader)(job.inspection.result, job.media, {
-        outputDir: downloadDir,
-        signal: job.abortController.signal,
-        onProgress: (progress = {}) => {
-          if (job.status !== 'running') return
-          if (Number.isFinite(Number(progress.percent))) job.progress = Math.max(0, Math.min(100, Number(progress.percent)))
-          if (progress.stage) job.stage = String(progress.stage).slice(0, 40)
-          if (progress.message) job.message = String(progress.message).slice(0, 180)
-          if (progress.speed) job.speed = String(progress.speed).slice(0, 40)
-          if (progress.eta) job.eta = String(progress.eta).slice(0, 40)
-        },
-      })
-
-      generatedPath = output?.path || ''
-      if (job.abortController.signal.aborted) throw new ApiError('Download dibatalkan.', 409, 'ABORTED')
-      const outputVerified = isAudio ? output?.audioVerified === true : output?.audioVideoVerified === true
-      if (!output?.ok || !outputVerified) {
-        throw new ApiError(isAudio ? 'Hasil download tidak lolos validasi audio.' : 'Hasil download tidak lolos validasi audio dan video.', 500, 'OUTPUT_VALIDATION_FAILED')
+      const isImage = job.mediaType === 'image'
+      const progressHandler = (progress = {}) => {
+        if (job.status !== 'running') return
+        if (Number.isFinite(Number(progress.percent))) job.progress = Math.max(0, Math.min(100, Number(progress.percent)))
+        if (progress.stage) job.stage = String(progress.stage).slice(0, 40)
+        if (progress.message) job.message = String(progress.message).slice(0, 180)
+        if (progress.speed) job.speed = String(progress.speed).slice(0, 40)
+        if (progress.eta) job.eta = String(progress.eta).slice(0, 40)
       }
-      const filePath = resolve(output.path)
-      const expectedPrefix = `${resolve(downloadDir)}${sep}`
-      const expectedExtension = isAudio ? '.mp3' : '.mp4'
-      if (!filePath.startsWith(expectedPrefix) || extname(filePath).toLowerCase() !== expectedExtension || !existsSync(filePath)) {
-        throw new ApiError('File hasil tidak valid atau tidak tersedia.', 500, 'OUTPUT_FILE_INVALID')
+
+      if (isImage) {
+        const imageOutputDir = resolve(downloadDir, `.dovia-images-${job.id}`)
+        job.outputDir = imageOutputDir
+        await mkdir(imageOutputDir, { recursive: true })
+        const output = await imageDownloader(job.inspection.imageInfo.platform, job.inspection.imageInfo.url, {
+          outputDir: imageOutputDir,
+          expectedImageCount: job.inspection.imageInfo.metadata.images.length,
+          expectedImages: job.inspection.imageInfo.platform === 'instagram'
+            ? job.inspection.imageInfo.metadata.images
+            : undefined,
+          signal: job.abortController.signal,
+          onProgress: progressHandler,
+        })
+        if (job.abortController.signal.aborted) throw new ApiError('Download dibatalkan.', 409, 'ABORTED')
+        const expectedPrefix = `${imageOutputDir}${sep}`
+        const imageFiles = []
+        for (const [index, item] of (output?.files || []).entries()) {
+          const filePath = resolve(item.path || '')
+          const extension = extname(filePath).slice(1).toLowerCase()
+          if (!filePath.startsWith(expectedPrefix) || !['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(extension) || !existsSync(filePath) || !await validateImageFile(filePath)) {
+            throw new ApiError('Salah satu hasil gambar tidak lolos validasi.', 500, 'IMAGE_OUTPUT_INVALID')
+          }
+          const fileSize = statSync(filePath).size
+          imageFiles.push({
+            index,
+            path: filePath,
+            fileName: safeMediaFileName(item.fileName || filePath.split(/[\\/]/).pop(), extension),
+            size: fileSize,
+            extension,
+            width: job.inspection.imageInfo.metadata.images?.[index]?.width || null,
+            height: job.inspection.imageInfo.metadata.images?.[index]?.height || null,
+          })
+        }
+        const expectedImageCount = job.inspection.imageInfo.metadata.images.length
+        if (imageFiles.length === 0 || imageFiles.length > 50 || imageFiles.length !== expectedImageCount) {
+          throw new ApiError(`Jumlah gambar hasil download (${imageFiles.length}) tidak sesuai dengan hasil Inspect (${expectedImageCount}).`, 500, 'IMAGE_OUTPUT_INCOMPLETE')
+        }
+        job.creatorName = safeCreatorName(job.inspection.imageInfo.metadata.author)
+        job.imageFiles = imageFiles.map((file, index) => ({
+          ...file,
+          fileName: imageAttachmentName(job.creatorName, index, file.extension),
+        }))
+        job.downloadedImageIndexes = new Set()
+        job.fileSize = `${imageFiles.length} gambar`
+        job.audioVideoVerified = false
+        job.audioVerified = false
+        job.finishedAt = new Date().toISOString()
+        job.expiresAt = Date.now() + fileTtlMs
+      } else {
+        const output = await (isAudio ? audioDownloader : downloader)(job.inspection.result, job.media, {
+          outputDir: downloadDir,
+          signal: job.abortController.signal,
+          onProgress: progressHandler,
+        })
+
+        generatedPath = output?.path || ''
+        if (job.abortController.signal.aborted) throw new ApiError('Download dibatalkan.', 409, 'ABORTED')
+        const outputVerified = isAudio ? output?.audioVerified === true : output?.audioVideoVerified === true
+        if (!output?.ok || !outputVerified) {
+          throw new ApiError(isAudio ? 'Hasil download tidak lolos validasi audio.' : 'Hasil download tidak lolos validasi audio dan video.', 500, 'OUTPUT_VALIDATION_FAILED')
+        }
+        const filePath = resolve(output.path)
+        const expectedPrefix = `${resolve(downloadDir)}${sep}`
+        const expectedExtension = isAudio ? '.mp3' : '.mp4'
+        if (!filePath.startsWith(expectedPrefix) || extname(filePath).toLowerCase() !== expectedExtension || !existsSync(filePath)) {
+          throw new ApiError('File hasil tidak valid atau tidak tersedia.', 500, 'OUTPUT_FILE_INVALID')
+        }
+
+        job.filePath = filePath
+        job.fileName = safeMediaFileName(output.fileName || filePath.split(/[\\/]/).pop(), isAudio ? 'mp3' : 'mp4')
+        job.fileSize = output.formattedSize || null
+        job.audioVideoVerified = isAudio ? false : true
+        job.audioVerified = isAudio ? true : false
+        job.finishedAt = new Date().toISOString()
+        job.expiresAt = Date.now() + fileTtlMs
       }
 
       job.status = 'completed'
       job.progress = 100
       job.stage = 'complete'
-      job.message = isAudio ? 'Download audio selesai dan file MP3 telah diverifikasi.' : 'Download selesai dan audio/video telah diverifikasi.'
-      job.filePath = filePath
-      job.fileName = safeMediaFileName(output.fileName || filePath.split(/[\\/]/).pop(), isAudio ? 'mp3' : 'mp4')
-      job.fileSize = output.formattedSize || null
-      job.audioVideoVerified = isAudio ? false : true
-      job.audioVerified = isAudio ? true : false
-      job.finishedAt = new Date().toISOString()
-      job.expiresAt = Date.now() + fileTtlMs
+      job.message = isImage
+        ? `${job.imageFiles.length} gambar berhasil diunduh dan divalidasi.`
+        : isAudio ? 'Download audio selesai dan file MP3 telah diverifikasi.' : 'Download selesai dan audio/video telah diverifikasi.'
+      if (isImage) scheduleImageJobCleanup(job)
     } catch (error) {
       if (generatedPath) {
         const candidatePath = resolve(generatedPath)
         if (candidatePath.startsWith(`${resolve(downloadDir)}${sep}`)) await rm(candidatePath, { force: true }).catch(() => {})
+      }
+      if (job.outputDir) {
+        const candidateDir = resolve(job.outputDir)
+        if (candidateDir.startsWith(`${resolve(downloadDir)}${sep}`)) {
+          try {
+            await rm(candidateDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 250 })
+            job.outputDir = null
+          } catch (cleanupError) {
+            console.warn('[Dovia:image-cleanup]', cleanupError?.message || cleanupError)
+            job.outputDir = candidateDir
+          }
+        } else {
+          job.outputDir = null
+        }
       }
       const cancelled = job.abortController.signal.aborted || error?.code === 'ABORTED'
       job.status = cancelled ? 'cancelled' : 'failed'
@@ -450,6 +665,124 @@ export function createApp({
       job.error = { code: error?.code || 'DOWNLOAD_FAILED', message: safeMessage(error) }
       job.finishedAt = new Date().toISOString()
       job.expiresAt = Date.now() + 10 * 60_000
+      if (job.outputDir) scheduleImageJobCleanup(job, 5_000)
+    }
+  }
+
+  function cancelScheduledImageCleanup(job) {
+    if (job?.imageCleanupTimer) {
+      clearTimeout(job.imageCleanupTimer)
+      job.imageCleanupTimer = null
+    }
+  }
+
+  async function removeImageJobFiles(job) {
+    const root = resolve(downloadDir)
+    const outputDir = job.outputDir ? resolve(job.outputDir) : ''
+    if (outputDir) {
+      if (!outputDir.startsWith(`${root}${sep}`)) {
+        console.warn('[Dovia:image-cleanup] Folder sementara di luar direktori downloads tidak dihapus.')
+        return false
+      }
+      try {
+        // Windows can briefly keep antivirus/indexer handles open after a
+        // download stream closes. Retry transient sharing violations.
+        await rm(outputDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 })
+      } catch (error) {
+        console.warn('[Dovia:image-cleanup]', error?.message || error)
+        job.imageStorageCleaned = false
+        return false
+      }
+    }
+    job.outputDir = null
+    job.zipPath = null
+    job.imageStorageCleaned = true
+    job.expiresAt = Date.now() + 60_000
+    return true
+  }
+
+  function scheduleImageJobCleanup(job, overrideDelayMs) {
+    cancelScheduledImageCleanup(job)
+    const requestedDelay = Number(overrideDelayMs ?? imageCleanupDelayMs)
+    const delay = Number.isFinite(requestedDelay) ? Math.max(0, requestedDelay) : 60_000
+    job.expiresAt = Date.now() + delay + 60_000
+    job.imageCleanupTimer = setTimeout(async () => {
+      job.imageCleanupTimer = null
+      const hasPendingFileToken = [...fileTokens.values()].some((entry) => entry.jobId === job.id && entry.expiresAt > Date.now())
+      if (job.archiveInProgress || job.archivePromise || job.activeImageStreams > 0 || hasPendingFileToken) {
+        scheduleImageJobCleanup(job, 5_000)
+        return
+      }
+      const removed = await removeImageJobFiles(job)
+      if (!removed && job.outputDir) scheduleImageJobCleanup(job, 5_000)
+    }, delay)
+    job.imageCleanupTimer.unref?.()
+  }
+
+  // Build the archive only when the user actually requests Download ZIP.
+  // Individual image downloads must not depend on Python's ZIP process.
+  async function ensureImageArchive(job) {
+    if (job.zipPath && existsSync(job.zipPath)) {
+      return { path: job.zipPath, fileName: job.archiveName, size: job.archiveSize }
+    }
+    if (job.archivePromise) return job.archivePromise
+
+    const root = resolve(downloadDir)
+    const outputDir = resolve(job.outputDir || '')
+    const expectedOutputPrefix = `${root}${sep}`
+    if (!job.outputDir || !outputDir.startsWith(expectedOutputPrefix)) {
+      throw new ApiError('Folder sementara gambar sudah tidak tersedia. Silakan Inspect dan download ulang.', 410, 'IMAGE_OUTPUT_EXPIRED')
+    }
+    if (!Array.isArray(job.imageFiles) || job.imageFiles.length < 2) {
+      throw new ApiError('ZIP hanya tersedia untuk postingan dengan beberapa gambar.', 400, 'ZIP_NOT_NEEDED')
+    }
+
+    // Acquire the archive lease before the first asynchronous file check so the
+    // periodic expiry cleanup cannot remove the image directory mid-archive.
+    job.archiveInProgress = true
+    job.expiresAt = Date.now() + fileTtlMs
+
+    const archivePromise = (async () => {
+      const expectedFilePrefix = `${outputDir}${sep}`
+      const files = []
+      for (const file of job.imageFiles) {
+        const filePath = resolve(file.path || '')
+        const extension = extname(filePath).slice(1).toLowerCase()
+        if (!filePath.startsWith(expectedFilePrefix)
+          || !['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(extension)
+          || !existsSync(filePath)
+          || !await validateImageFile(filePath)) {
+          throw new ApiError('Salah satu file gambar sudah tidak tersedia atau tidak valid. Silakan Inspect dan download ulang.', 410, 'IMAGE_FILE_EXPIRED')
+        }
+        files.push({ ...file, path: filePath })
+      }
+
+      const archivePath = resolve(outputDir, `${job.creatorName || 'Dovia'}.zip`)
+      const archive = await imageArchiveBuilder(files, archivePath, { signal: job.abortController.signal })
+      if (job.abortController.signal.aborted) throw new ApiError('Download dibatalkan.', 409, 'ABORTED')
+
+      const checkedArchivePath = resolve(archive?.path || '')
+      if (!checkedArchivePath.startsWith(expectedFilePrefix)
+        || extname(checkedArchivePath).toLowerCase() !== '.zip'
+        || !existsSync(checkedArchivePath)) {
+        throw new ApiError('Arsip ZIP hasil download tidak valid.', 500, 'ZIP_OUTPUT_INVALID')
+      }
+      const archiveSize = statSync(checkedArchivePath).size
+      if (archiveSize <= 0) throw new ApiError('Arsip ZIP hasil download kosong.', 500, 'ZIP_OUTPUT_INVALID')
+
+      job.zipPath = checkedArchivePath
+      job.archiveName = safeMediaFileName(archive.fileName || `${job.creatorName || 'Dovia'}.zip`, 'zip')
+      job.archiveSize = archiveSize
+      return { path: checkedArchivePath, fileName: job.archiveName, size: archiveSize }
+    })()
+
+    job.archivePromise = archivePromise
+    try {
+      return await archivePromise
+    } finally {
+      job.archiveInProgress = false
+      if (job.status === 'completed') job.expiresAt = Date.now() + fileTtlMs
+      if (job.archivePromise === archivePromise) delete job.archivePromise
     }
   }
 
@@ -469,7 +802,11 @@ export function createApp({
     const inspectId = String(req.body?.inspectId || '')
     const mediaType = req.body?.mediaType || 'video'
     const formatIndex = Number(req.body?.formatIndex)
-    if (!inspectId || !['video', 'audio'].includes(mediaType) || (mediaType === 'video' && (!Number.isInteger(formatIndex) || formatIndex < 1))) {
+    const imageIndex = Number(req.body?.imageIndex)
+    const downloadTarget = req.body?.archive === true ? 'zip' : 'image'
+    if (!inspectId || !['video', 'audio', 'image'].includes(mediaType)
+      || (mediaType === 'video' && (!Number.isInteger(formatIndex) || formatIndex < 1))
+      || (mediaType === 'image' && req.body?.archive !== true && (!Number.isInteger(imageIndex) || imageIndex < 0))) {
       return res.status(400).json({ error: { code: 'INVALID_DOWNLOAD_REQUEST', message: 'inspectId dan pilihan download yang valid wajib diisi.' } })
     }
 
@@ -481,7 +818,20 @@ export function createApp({
     if (mediaType === 'audio' && (!['youtube', 'tiktok'].includes(inspection.platform) || !inspection.audioChoice)) {
       return res.status(400).json({ error: { code: 'AUDIO_UNAVAILABLE', message: 'Pilihan audio tidak tersedia untuk tautan ini.' } })
     }
-    const media = mediaType === 'audio' ? inspection.audioChoice : inspection.choices[formatIndex - 1]
+    if (mediaType === 'video' && inspection.mediaType !== 'video') {
+      return res.status(400).json({ error: { code: 'VIDEO_UNAVAILABLE', message: 'Tautan ini tidak berisi video yang dapat diunduh.' } })
+    }
+    if (mediaType === 'image' && inspection.mediaType !== 'image') {
+      return res.status(400).json({ error: { code: 'IMAGE_UNAVAILABLE', message: 'Tautan ini tidak berisi gambar yang dapat diunduh.' } })
+    }
+    if (mediaType === 'image' && req.body?.archive === true && inspection.imageInfo.metadata.images.length < 2) {
+      return res.status(400).json({ error: { code: 'ZIP_NOT_NEEDED', message: 'ZIP hanya tersedia untuk postingan dengan beberapa gambar.' } })
+    }
+    if (mediaType === 'image' && req.body?.archive !== true && imageIndex >= inspection.imageInfo.metadata.images.length) {
+      return res.status(400).json({ error: { code: 'IMAGE_NOT_FOUND', message: 'Gambar yang dipilih tidak ditemukan.' } })
+    }
+    const media = mediaType === 'image' ? { quality: 'Original images' }
+      : mediaType === 'audio' ? inspection.audioChoice : inspection.choices[formatIndex - 1]
     if (!media) return res.status(400).json({ error: { code: 'FORMAT_NOT_FOUND', message: 'Pilihan resolusi tidak ditemukan.' } })
 
     const waitingCount = queue.filter((job) => job.status === 'queued').length
@@ -497,6 +847,8 @@ export function createApp({
       message: 'Menunggu giliran download...',
       quality: media.quality || 'source',
       mediaType,
+      downloadTarget: mediaType === 'image' ? downloadTarget : null,
+      requestedImageIndex: mediaType === 'image' && downloadTarget === 'image' ? imageIndex : null,
       inspection,
       media,
       abortController: new AbortController(),
@@ -537,14 +889,45 @@ export function createApp({
 
   // Issue a short-lived, single-use URL so browsers can stream large files without
   // exposing the server access key in a query string or buffering the whole file.
-  app.post('/api/jobs/:jobId/file-token', requireKey, (req, res) => {
+  app.post('/api/jobs/:jobId/file-token', requireKey, async (req, res) => {
     const job = jobs.get(req.params.jobId)
-    if (!job || job.status !== 'completed' || !job.filePath || !existsSync(job.filePath)) {
+    if (!job || job.status !== 'completed') {
       return res.status(404).json({ error: { code: 'FILE_NOT_READY', message: 'File belum siap atau sudah kedaluwarsa.' } })
     }
+
+    if (job.mediaType === 'image' && job.imageStorageCleaned) {
+      return res.status(410).json({ error: { code: 'IMAGE_OUTPUT_EXPIRED', message: 'File gambar sementara sudah dibersihkan. Silakan mulai download lagi.' } })
+    }
+    if (job.mediaType === 'image') {
+      cancelScheduledImageCleanup(job)
+      job.expiresAt = Date.now() + fileTtlMs
+    }
+
+    let fileIndex = null
+    let archive = false
+    let targetPath = job.filePath
+    if (job.mediaType === 'image') {
+      archive = req.body?.archive === true
+      if (archive) {
+        const result = await ensureImageArchive(job)
+        targetPath = result.path
+      }
+      else {
+        fileIndex = Number(req.body?.imageIndex ?? job.requestedImageIndex)
+        if (!Number.isInteger(fileIndex) || fileIndex < 0 || fileIndex >= (job.imageFiles?.length || 0)) {
+          return res.status(400).json({ error: { code: 'IMAGE_NOT_FOUND', message: 'Gambar yang diminta tidak ditemukan.' } })
+        }
+        targetPath = job.imageFiles[fileIndex]?.path
+      }
+    }
+    if (!targetPath || !existsSync(targetPath)) {
+      return res.status(404).json({ error: { code: 'FILE_NOT_READY', message: 'File belum siap atau sudah kedaluwarsa.' } })
+    }
+
     const token = randomUUID()
     const expiresAt = Date.now() + 90_000
-    fileTokens.set(token, { jobId: job.id, expiresAt })
+    fileTokens.set(token, { jobId: job.id, fileIndex, archive, expiresAt })
+    if (job.mediaType === 'image') scheduleImageJobCleanup(job)
     return res.json({ url: `/download/${token}`, expiresAt: new Date(expiresAt).toISOString() })
   })
 
@@ -557,20 +940,60 @@ export function createApp({
     // Consume before streaming: the capability link can only be used once.
     fileTokens.delete(req.params.token)
     const job = jobs.get(tokenEntry.jobId)
-    if (!job || job.status !== 'completed' || !job.filePath || !existsSync(job.filePath)) {
+    if (!job || job.status !== 'completed') {
       return res.status(410).json({ error: { code: 'FILE_EXPIRED', message: 'File sudah tidak tersedia. Silakan download ulang.' } })
     }
 
-    const extension = job.mediaType === 'audio' ? 'mp3' : 'mp4'
-    streamAttachmentDownload(res, job.filePath, job.fileName, extension, () => {
-      // The HTTP response has been completely written by the server.
+    let filePath = job.filePath
+    let fileName = job.fileName
+    if (job.mediaType === 'image') {
+      if (tokenEntry.archive) {
+        filePath = job.zipPath
+        fileName = job.archiveName
+      } else {
+        const file = job.imageFiles?.[tokenEntry.fileIndex]
+        filePath = file?.path
+        fileName = file?.fileName
+      }
+    }
+    if (!filePath || !existsSync(filePath)) {
+      return res.status(410).json({ error: { code: 'FILE_EXPIRED', message: 'File sudah tidak tersedia. Silakan download ulang.' } })
+    }
+
+    const extension = extname(filePath).slice(1).toLowerCase()
+    if (!ALLOWED_FILE_EXTENSIONS.has(extension)) {
+      return res.status(500).json({ error: { code: 'FILE_EXTENSION_INVALID', message: 'Format file hasil tidak didukung.' } })
+    }
+    if (job.mediaType === 'image') job.activeImageStreams = (job.activeImageStreams || 0) + 1
+    streamAttachmentDownload(res, filePath, fileName, extension, () => {
       job.downloadServedAt = new Date().toISOString()
     }, async () => {
+      if (job.mediaType === 'image') {
+        job.activeImageStreams = Math.max(0, (job.activeImageStreams || 1) - 1)
+        if (tokenEntry.archive) {
+          job.archiveDelivered = true
+        } else if (Number.isInteger(tokenEntry.fileIndex)) {
+          if (!(job.downloadedImageIndexes instanceof Set)) job.downloadedImageIndexes = new Set()
+          job.downloadedImageIndexes.add(tokenEntry.fileIndex)
+        }
+
+        // Wait for every concurrent stream to release its file handle before
+        // removing the directory, then clean after ZIP or every single image.
+        if (job.activeImageStreams > 0) return
+        const everyImageDelivered = job.downloadedImageIndexes?.size >= (job.imageFiles?.length || Number.POSITIVE_INFINITY)
+        if (job.archiveDelivered || everyImageDelivered) {
+          cancelScheduledImageCleanup(job)
+          const removed = await removeImageJobFiles(job)
+          if (!removed && job.outputDir) scheduleImageJobCleanup(job, 5_000)
+        } else {
+          // Keep remaining images available for their individual buttons and
+          // a possible ZIP request, then clear the whole folder on idle.
+          scheduleImageJobCleanup(job)
+        }
+        return
+      }
       const deliveredPath = job.filePath
       if (!deliveredPath) return
-
-      // Wait until the source stream closes before removing the temporary media file.
-      // This also avoids Windows file-lock errors while the stream is open.
       await rm(deliveredPath, { force: true })
       job.filePath = null
     }, next)
@@ -615,8 +1038,7 @@ export function createApp({
     return temporaryCleanupInFlight
   }
 
-  // Run once at startup to recover files left behind by a previous crash,
-  // then repeat hourly. The matcher only targets Dovia's unique temp names.
+  // Run age-based cleanup on app creation, then repeat hourly.
   const temporaryCleanupReady = runTemporaryCleanup()
   const temporaryCleanupTimer = setInterval(() => { void runTemporaryCleanup() }, TEMP_FILE_CLEANUP_INTERVAL_MS).unref()
 
@@ -625,8 +1047,16 @@ export function createApp({
     for (const [id, inspection] of inspections) if (inspection.expiresAt <= now) inspections.delete(id)
     for (const [token, entry] of fileTokens) if (entry.expiresAt <= now) fileTokens.delete(token)
     for (const [id, job] of jobs) {
+      if (job.archiveInProgress) continue
       if (job.expiresAt && job.expiresAt <= now) {
-        if (job.filePath) await rm(job.filePath, { force: true }).catch(() => {})
+        if (job.mediaType === 'image' && job.outputDir) {
+          const removed = await removeImageJobFiles(job)
+          if (!removed) {
+            job.expiresAt = Date.now() + 5_000
+            continue
+          }
+        }
+        if (job.filePath) await rm(job.filePath, { force: true, maxRetries: 6, retryDelay: 250 }).catch(() => {})
         jobs.delete(id)
       }
     }
@@ -640,7 +1070,10 @@ export function createApp({
     apiLimiter.close()
     inspectLimiter.close()
     downloadLimiter.close()
-    for (const job of jobs.values()) if (job.status === 'running') job.abortController.abort()
+    for (const job of jobs.values()) {
+      cancelScheduledImageCleanup(job)
+      if (job.status === 'running') job.abortController.abort()
+    }
   }
   app.locals.state = { inspections, jobs, queue, fileTokens }
   app.locals.config = { maxConcurrentDownloads, maxQueueSize, maxConcurrentInspections }
@@ -679,6 +1112,12 @@ export async function startServer() {
 
   const app = createApp({ accessKey })
   await app.locals.ready
+  try {
+    const orphanCleanup = await cleanupStaleTemporaryFiles(DEFAULT_DOWNLOAD_DIR, { maxAgeMs: 0 })
+    if (orphanCleanup.removed > 0) console.info(`[Dovia:temp-cleanup] Menghapus ${orphanCleanup.removed} folder/file sementara dari sesi sebelumnya.`)
+  } catch (error) {
+    console.warn('[Dovia:temp-cleanup] Pembersihan sesi sebelumnya gagal:', error?.message || error)
+  }
   const server = app.listen(port, host, () => {
     console.log(`Dovia Web v${APP_VERSION} berjalan di http://${host}:${port}`)
     console.log(`Mode akses: ${accessKey ? 'Access key aktif' : 'Lokal tanpa access key'}`)

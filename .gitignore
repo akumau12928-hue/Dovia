@@ -10,10 +10,15 @@
 # Dependencies
 node_modules/
 
-# Downloaded videos and temporary output
+# Downloaded media and temporary output
 downloads/
 *.mp4
 *.mp3
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.gif
 *.mkv
 *.webm
 *.mov

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f7fb">
-  <meta name="description" content="Dovia — downloader video dan audio sederhana. Tempel tautan, periksa, lalu unduh.">
-  <title>Dovia — Video & Audio Downloader</title>
+  <meta name="description" content="Dovia — downloader media sederhana. Tempel tautan, periksa jenis konten, lalu unduh.">
+  <title>Dovia — Media Downloader</title>
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -26,18 +26,18 @@
 
     <main>
       <section class="page-intro" aria-labelledby="pageTitle">
-        <h1 id="pageTitle">Download video & audio</h1>
-        <p>Tempel tautan, periksa kualitas, lalu unduh.</p>
+        <h1 id="pageTitle">Download media</h1>
+        <p>Tempel tautan, periksa jenis konten, lalu unduh.</p>
       </section>
 
-      <section class="workspace" aria-label="Downloader video dan audio">
+      <section class="workspace" aria-label="Downloader media">
         <div class="input-card">
           <form id="inspectForm" novalidate>
-            <label for="videoUrl">Link video</label>
+            <label for="videoUrl">Link media</label>
             <div class="url-row">
               <div class="url-field-wrap">
                 <svg class="link-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l3-3A5 5 0 0 0 13 2.93l-1.72 1.72M14 11a5 5 0 0 0-7.07 0l-3 3A5 5 0 0 0 11 21.07l1.72-1.72"/></svg>
-                <input id="videoUrl" name="url" type="url" inputmode="url" autocomplete="url" placeholder="Tempel URL video di sini..." required maxlength="4096" aria-describedby="urlHint">
+                <input id="videoUrl" name="url" type="url" inputmode="url" autocomplete="url" placeholder="Tempel URL Instagram, TikTok, atau YouTube..." required maxlength="4096" aria-describedby="urlHint">
                 <button class="paste-button" id="pasteButton" type="button" title="Tempel dari clipboard">Tempel</button>
               </div>
               <button class="primary-button inspect-button" id="inspectButton" type="submit">
@@ -45,7 +45,7 @@
                 <svg class="button-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
               </button>
             </div>
-            <div class="form-foot" id="urlHint">Mendukung video publik YouTube, TikTok, dan Instagram · Output MP4</div>
+            <div class="form-foot" id="urlHint">Mendukung tautan publik YouTube, TikTok, dan Instagram · Jenis konten dideteksi otomatis</div>
           </form>
           <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
         </div>
@@ -64,8 +64,8 @@
         <section class="result-card" id="resultCard" hidden aria-labelledby="resultHeading">
           <div class="section-heading">
             <div>
-              <span class="section-kicker">VIDEO DITEMUKAN</span>
-              <h2 id="resultHeading">Pilih kualitas</h2>
+              <span class="section-kicker" id="resultKicker">MEDIA DITEMUKAN</span>
+              <h2 id="resultHeading">Pilih download</h2>
             </div>
             <span class="platform-badge" id="platformBadge">Platform</span>
           </div>
@@ -83,12 +83,22 @@
               <p id="videoAuthor">Sumber video</p>
               <div class="summary-tags">
                 <span class="summary-tag" id="videoDuration">Durasi —</span>
-                <span class="summary-tag">MP4</span>
+                <span class="summary-tag" id="mediaFormat">MP4</span>
               </div>
             </div>
           </div>
 
-          <div class="format-list" id="formatList" role="group" aria-label="Pilihan download video atau audio"></div>
+          <div class="format-list" id="formatList" role="group" aria-label="Pilihan kualitas video atau audio"></div>
+          <section class="image-section" id="imageSection" hidden aria-label="Gambar yang ditemukan">
+            <div class="image-section-head">
+              <div>
+                <strong id="imageCountLabel">Gambar ditemukan</strong>
+                <span>Unduh satu per satu atau sekaligus.</span>
+              </div>
+              <button class="quality-action zip" id="downloadZipButton" type="button" hidden>Download semua (ZIP)</button>
+            </div>
+            <div class="image-grid" id="imageGrid"></div>
+          </section>
           <div class="result-actions">
             <button class="text-button" id="resetButton" type="button">Link lain</button>
           </div>
@@ -120,15 +130,15 @@
         </dialog>
       </section>
 
-      <p class="usage-note">Gunakan hanya untuk video yang kamu miliki atau berhak unduh.</p>
+      <p class="usage-note">Gunakan hanya untuk media yang kamu miliki atau berhak unduh.</p>
     </main>
 
     <footer class="footer">
       <span>Dovia</span>
-      <span class="version-label" id="versionLabel">Web v1.3.0</span>
+      <span class="version-label" id="versionLabel">Web v1.4.0</span>
     </footer>
   </div>
 
-  <noscript><div class="noscript">Dovia membutuhkan JavaScript untuk memeriksa dan mengunduh video.</div></noscript>
+  <noscript><div class="noscript">Dovia membutuhkan JavaScript untuk memeriksa dan mengunduh media.</div></noscript>
 </body>
 </html>

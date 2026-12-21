@@ -25,7 +25,9 @@ const el = {
   notice: $('#notice'), accessCard: $('#accessCard'), accessForm: $('#accessForm'), accessKey: $('#accessKey'),
   resultCard: $('#resultCard'), platformBadge: $('#platformBadge'), thumbnail: $('#thumbnail'), thumbnailFallback: $('#thumbnailFallback'),
   durationChip: $('#durationChip'), videoTitle: $('#videoTitle'), videoAuthor: $('#videoAuthor'), videoDuration: $('#videoDuration'),
-  formatList: $('#formatList'), resetButton: $('#resetButton'),
+  formatList: $('#formatList'), imageSection: $('#imageSection'), imageCountLabel: $('#imageCountLabel'),
+  imageGrid: $('#imageGrid'), downloadZipButton: $('#downloadZipButton'), resultKicker: $('#resultKicker'),
+  resultHeading: $('#resultHeading'), mediaFormat: $('#mediaFormat'), resetButton: $('#resetButton'),
   downloadDialog: $('#downloadDialog'), jobHeading: $('#jobHeading'), jobStatus: $('#jobStatus'), jobMessage: $('#jobMessage'),
   progressTrack: $('#progressTrack'), progressFill: $('#progressFill'), progressPercent: $('#progressPercent'), progressDetails: $('#progressDetails'),
   cancelButton: $('#cancelButton'), closeDialogButton: $('#closeDialogButton'), jobFootnote: $('#jobFootnote'),
@@ -92,7 +94,13 @@ function formatDuration(seconds) {
 }
 
 function platformName(platform) {
-  return ({ youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram' })[platform] || 'Video'
+  return ({ youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram' })[platform] || 'Media'
+}
+
+function setDownloadActionsDisabled(disabled) {
+  el.formatList.querySelectorAll('button').forEach((button) => { button.disabled = disabled })
+  el.imageGrid.querySelectorAll('button').forEach((button) => { button.disabled = disabled })
+  if (!el.downloadZipButton.hidden) el.downloadZipButton.disabled = disabled
 }
 
 function createQualityAction({ label, format, variant, disabledReason = '' }) {
@@ -148,6 +156,54 @@ function renderFormats(formats) {
   el.formatList.append(...actions)
 }
 
+function renderImageGallery(images) {
+  el.imageGrid.replaceChildren()
+  const items = Array.isArray(images) ? images : []
+  el.imageCountLabel.textContent = `${items.length} gambar ditemukan`
+  el.downloadZipButton.hidden = items.length < 2
+  el.downloadZipButton.disabled = false
+
+  for (const image of items) {
+    const card = document.createElement('article')
+    card.className = 'image-item'
+    const preview = document.createElement('div')
+    preview.className = 'image-preview'
+    if (image.previewUrl) {
+      const img = document.createElement('img')
+      img.src = image.previewUrl
+      img.alt = `Preview gambar ${image.index + 1}`
+      img.loading = 'lazy'
+      img.referrerPolicy = 'no-referrer'
+      img.addEventListener('error', () => {
+        img.remove()
+        preview.classList.add('image-preview-fallback')
+        preview.textContent = 'Preview tidak tersedia'
+      }, { once: true })
+      preview.append(img)
+    } else {
+      preview.classList.add('image-preview-fallback')
+      preview.textContent = 'Preview tidak tersedia'
+    }
+
+    const details = document.createElement('div')
+    details.className = 'image-item-details'
+    const label = document.createElement('strong')
+    label.textContent = `Gambar ${image.index + 1}`
+    const metadata = document.createElement('span')
+    const dimensions = image.width && image.height ? `${image.width} × ${image.height}` : 'Resolusi tidak tersedia'
+    metadata.textContent = `${String(image.extension || 'jpg').toUpperCase()} · ${dimensions}`
+    details.append(label, metadata)
+
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'image-download-button'
+    button.textContent = 'Download'
+    button.addEventListener('click', () => startImageDownload({ imageIndex: image.index }, button))
+    card.append(preview, details, button)
+    el.imageGrid.append(card)
+  }
+}
+
 function renderInspection(data) {
   state.inspection = data
   state.autoDownloadJobId = null
@@ -157,9 +213,14 @@ function renderInspection(data) {
   el.platformBadge.textContent = platformName(data.platform)
   el.videoTitle.textContent = data.title || 'Tanpa judul'
   el.videoAuthor.textContent = data.author || 'Informasi kreator tidak tersedia'
+
+  const isImage = data.mediaType === 'image'
   const duration = formatDuration(data.duration)
-  el.videoDuration.textContent = duration
-  if (data.duration) {
+  el.resultKicker.textContent = isImage ? 'GAMBAR DITEMUKAN' : 'MEDIA DITEMUKAN'
+  el.resultHeading.textContent = isImage ? 'Pilih gambar untuk diunduh' : 'Pilih kualitas'
+  el.mediaFormat.textContent = isImage ? `${data.imageCount || data.images?.length || 0} gambar` : 'MP4'
+  el.videoDuration.textContent = isImage ? 'Gambar original' : duration
+  if (!isImage && data.duration) {
     el.durationChip.textContent = duration
     el.durationChip.hidden = false
   } else {
@@ -167,6 +228,7 @@ function renderInspection(data) {
   }
   if (data.thumbnail) {
     el.thumbnail.src = data.thumbnail
+    el.thumbnail.referrerPolicy = 'no-referrer'
     el.thumbnail.hidden = false
     el.thumbnailFallback.hidden = true
   } else {
@@ -174,7 +236,17 @@ function renderInspection(data) {
     el.thumbnail.hidden = true
     el.thumbnailFallback.hidden = false
   }
-  renderFormats(data.formats || [])
+
+  el.formatList.hidden = isImage
+  el.imageSection.hidden = !isImage
+  if (isImage) {
+    el.formatList.replaceChildren()
+    renderImageGallery(data.images)
+  } else {
+    el.imageGrid.replaceChildren()
+    el.downloadZipButton.hidden = true
+    renderFormats(data.formats || [])
+  }
   hideNotice()
   el.resultCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
 }
@@ -231,13 +303,14 @@ function jobStatusLabel(status) {
 function renderJob(job) {
   state.job = job
   const isAudio = job.mediaType === 'audio'
-  const mediaLabel = isAudio ? 'audio' : 'video'
-  const fileLabel = isAudio ? 'MP3' : 'MP4'
+  const isImage = job.mediaType === 'image'
+  const mediaLabel = isImage ? 'gambar' : isAudio ? 'audio' : 'video'
+  const fileLabel = isImage ? (job.downloadTarget === 'zip' ? 'ZIP' : 'gambar') : isAudio ? 'MP3' : 'MP4'
   openDownloadDialog()
   el.jobHeading.textContent = job.status === 'completed' ? `Mengirim ${mediaLabel} ke browser` : job.status === 'failed' ? 'Download gagal' : job.status === 'cancelled' ? 'Download dibatalkan' : `Download ${mediaLabel} sedang berjalan`
   el.jobStatus.textContent = jobStatusLabel(job.status)
   el.jobStatus.className = `job-status ${job.status}`
-  el.jobMessage.textContent = job.error?.message || (job.status === 'completed' ? `Menyiapkan file ${fileLabel} untuk unduhan browser...` : job.message || `Memproses ${mediaLabel}...`)
+  el.jobMessage.textContent = job.error?.message || (job.status === 'completed' ? `Menyiapkan ${fileLabel} untuk unduhan browser...` : job.message || `Memproses ${mediaLabel}...`)
   const percent = Math.max(0, Math.min(100, Number(job.progress) || 0))
   el.progressFill.style.width = `${percent}%`
   el.progressTrack.setAttribute('aria-valuenow', String(Math.round(percent)))
@@ -248,13 +321,13 @@ function renderJob(job) {
   el.cancelButton.hidden = !active
   el.cancelButton.disabled = false
   el.closeDialogButton.hidden = active || job.status === 'completed'
-  el.formatList.querySelectorAll('button').forEach((button) => { button.disabled = active })
+  setDownloadActionsDisabled(active)
 
   if (job.status === 'completed') {
     el.progressFill.style.width = '100%'
     el.progressTrack.setAttribute('aria-valuenow', '100')
     el.progressPercent.textContent = '100%'
-    el.jobFootnote.textContent = `${isAudio ? 'Audio' : 'Video'} sudah siap. Mengirim file ${fileLabel} langsung ke unduhan browser...`
+    el.jobFootnote.textContent = `${mediaLabel[0].toUpperCase()}${mediaLabel.slice(1)} sudah siap. Mengirim ${fileLabel} ke unduhan browser...`
     void startAutomaticDownload(job)
   } else if (job.status === 'failed') {
     el.jobFootnote.textContent = `Kode error: ${job.error?.code || 'DOWNLOAD_FAILED'}. Kamu bisa menutup popup dan mencoba lagi.`
@@ -266,8 +339,13 @@ function renderJob(job) {
   }
 }
 
-async function waitForFileDelivery(jobId, mediaType = 'video') {
-  const fileLabel = mediaType === 'audio' ? 'MP3' : 'MP4'
+function imageFileTokenBody(job) {
+  if (job.downloadTarget === 'zip') return { archive: true }
+  return { imageIndex: Number.isInteger(job.requestedImageIndex) ? job.requestedImageIndex : 0 }
+}
+
+async function waitForFileDelivery(jobId, mediaType = 'video', fileLabelOverride = '') {
+  const fileLabel = fileLabelOverride || (mediaType === 'audio' ? 'MP3' : mediaType === 'image' ? 'gambar' : 'MP4')
   const deadline = Date.now() + 5 * 60_000
   while (Date.now() < deadline) {
     await new Promise((resolve) => { state.deliveryTimer = setTimeout(resolve, 650) })
@@ -289,18 +367,21 @@ async function startAutomaticDownload(job) {
   if (!job?.id || state.autoDownloadJobId === job.id || state.isAutoDownloading) return
   state.autoDownloadJobId = job.id
   state.isAutoDownloading = true
-  const fileLabel = job.mediaType === 'audio' ? 'MP3' : 'MP4'
+  const fileLabel = job.mediaType === 'audio' ? 'MP3' : job.mediaType === 'image' ? (job.downloadTarget === 'zip' ? 'ZIP' : 'gambar') : 'MP4'
   el.jobFootnote.textContent = `Menyiapkan file ${fileLabel} untuk browser...`
 
   try {
-    const result = await apiRequest(`/api/jobs/${encodeURIComponent(job.id)}/file-token`, { method: 'POST' })
+    const tokenBody = job.mediaType === 'image' ? imageFileTokenBody(job) : {}
+    const result = await apiRequest(`/api/jobs/${encodeURIComponent(job.id)}/file-token`, {
+      method: 'POST', body: JSON.stringify(tokenBody),
+    })
     // Navigate to an attachment endpoint. The server responds with the right
     // media MIME type and Content-Disposition so the browser saves the file.
     // The endpoint URL is never used as a filename or as a text file.
     window.location.assign(new URL(result.url, window.location.href).href)
     el.jobMessage.textContent = `Unduhan ${fileLabel} sedang dikirim ke browser.`
     el.jobFootnote.textContent = 'Browser akan menampilkan unduhan sesuai tampilan bawaan perangkat.'
-    void waitForFileDelivery(job.id, job.mediaType).catch((error) => {
+    void waitForFileDelivery(job.id, job.mediaType, fileLabel).catch((error) => {
       el.jobFootnote.textContent = `File sudah disiapkan. Periksa unduhan browser. (${error.message})`
       scheduleDialogClose(1800)
     })
@@ -364,7 +445,7 @@ async function checkServer() {
     const health = await apiRequest('/api/health')
     state.health = health
     setApiStatus('online', health.requiresAccessKey ? 'Server online · akses terbatas' : 'Server online')
-    el.versionLabel.textContent = `Web v${health.version || '1.3.0'}`
+    el.versionLabel.textContent = `Web v${health.version || '1.4.0'}`
     el.accessCard.hidden = !health.requiresAccessKey
     if (health.requiresAccessKey && !state.accessKey) {
       el.accessCard.hidden = false
@@ -378,11 +459,11 @@ async function checkServer() {
   }
 }
 
-async function startDownload(format, button, mediaType = 'video') {
+async function startDownload(format, button, mediaType = 'video', imageTarget = null) {
   if (!state.inspection || state.isStartingDownload || !format) return
   state.isStartingDownload = true
   setButtonLoading(button, true, 'Menyiapkan...')
-  el.formatList.querySelectorAll('button').forEach((choice) => { choice.disabled = true })
+  setDownloadActionsDisabled(true)
   hideNotice()
 
   try {
@@ -392,28 +473,56 @@ async function startDownload(format, button, mediaType = 'video') {
         inspectId: state.inspection.inspectId,
         mediaType,
         ...(mediaType === 'video' ? { formatIndex: format.formatIndex } : {}),
+        ...(mediaType === 'image' ? imageTarget : {}),
       }),
     })
     state.pollFailures = 0
+    state.autoDownloadJobId = null
     renderJob(result)
     pollJob(result.id)
   } catch (error) {
     showNotice(error.message, 'error')
-    el.formatList.querySelectorAll('button').forEach((choice) => { choice.disabled = false })
+    setDownloadActionsDisabled(false)
   } finally {
     state.isStartingDownload = false
     if (button.isConnected) setButtonLoading(button, false)
-    if (['queued', 'running'].includes(state.job?.status)) {
-      el.formatList.querySelectorAll('button').forEach((choice) => { choice.disabled = true })
-    }
+    if (['queued', 'running'].includes(state.job?.status)) setDownloadActionsDisabled(true)
   }
+}
+
+async function deliverImageFromCompletedJob(job, target, button) {
+  if (state.isStartingDownload || !job?.id || job.status !== 'completed') return
+  state.isStartingDownload = true
+  setButtonLoading(button, true, 'Menyiapkan...')
+  try {
+    const body = target.archive ? { archive: true } : { imageIndex: target.imageIndex }
+    const result = await apiRequest(`/api/jobs/${encodeURIComponent(job.id)}/file-token`, {
+      method: 'POST', body: JSON.stringify(body),
+    })
+    window.location.assign(new URL(result.url, window.location.href).href)
+  } catch (error) {
+    showNotice(error.message, 'error')
+  } finally {
+    state.isStartingDownload = false
+    if (button.isConnected) setButtonLoading(button, false)
+  }
+}
+
+function startImageDownload(target, button) {
+  if (!state.inspection || state.inspection.mediaType !== 'image') return
+  if (state.job?.mediaType === 'image' && state.job.status === 'completed') {
+    void deliverImageFromCompletedJob(state.job, target, button)
+    return
+  }
+  if (['queued', 'running'].includes(state.job?.status)) return
+  void startDownload({}, button, 'image', target.archive ? { archive: true } : { imageIndex: target.imageIndex })
 }
 
 el.inspectForm.addEventListener('submit', async (event) => {
   event.preventDefault()
   const url = el.videoUrl.value.trim()
   if (!url) {
-    showNotice('Tempel tautan video terlebih dahulu.', 'error')
+    showNotice('Tempel tautan media terlebih dahulu.', 'error')
     el.videoUrl.focus()
     return
   }
@@ -422,6 +531,8 @@ el.inspectForm.addEventListener('submit', async (event) => {
   setButtonLoading(el.inspectButton, true, 'Memeriksa...')
   hideNotice()
   el.resultCard.hidden = true
+  el.imageSection.hidden = true
+  el.imageGrid.replaceChildren()
   closeDownloadDialog()
   state.inspection = null
   state.job = null
@@ -473,6 +584,8 @@ el.resetButton.addEventListener('click', () => {
   state.autoDownloadJobId = null
   clearJobPolling()
   el.resultCard.hidden = true
+  el.imageSection.hidden = true
+  el.imageGrid.replaceChildren()
   closeDownloadDialog()
   el.videoUrl.value = ''
   updatePasteButton()
@@ -481,6 +594,7 @@ el.resetButton.addEventListener('click', () => {
 })
 
 el.closeDialogButton.addEventListener('click', closeDownloadDialog)
+el.downloadZipButton.addEventListener('click', () => startImageDownload({ archive: true }, el.downloadZipButton))
 
 el.downloadDialog.addEventListener('cancel', (event) => {
   if (['queued', 'running'].includes(state.job?.status)) event.preventDefault()
@@ -515,7 +629,7 @@ el.pasteButton.addEventListener('click', async () => {
       hideNotice()
     } else {
       el.videoUrl.focus()
-      showNotice('Clipboard tidak berisi teks. Salin tautan video terlebih dahulu.', 'info')
+      showNotice('Clipboard tidak berisi teks. Salin tautan media terlebih dahulu.', 'info')
     }
   } catch (error) {
     el.videoUrl.focus()

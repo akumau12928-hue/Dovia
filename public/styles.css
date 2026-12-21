@@ -204,3 +204,28 @@ main { width: min(680px, calc(100% - 32px)); margin: 0 auto; flex: 1; padding: 5
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+.image-section { margin-top: 2px; }
+.image-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 2px 0 12px; }
+.image-section-head > div { display: grid; gap: 3px; }
+.image-section-head strong { color: #34445f; font-size: 12px; }
+.image-section-head span { color: var(--muted); font-size: 10px; }
+.quality-action.zip { min-height: 42px; padding: 8px 13px; border-color: #d9e3f3; background: #f8faff; color: #2859a8; font-size: 11px; }
+.quality-action.zip:hover:not(:disabled) { border-color: #8caaf2; background: #f0f5ff; }
+.image-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+.image-item { min-width: 0; overflow: hidden; display: flex; flex-direction: column; border: 1px solid #e5eaf2; border-radius: 9px; background: #fff; }
+.image-preview { overflow: hidden; display: grid; place-items: center; aspect-ratio: 4 / 5; background: #f1f4f8; color: #8996a8; font-size: 10px; text-align: center; }
+.image-preview img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.image-preview-fallback { padding: 8px; }
+.image-item-details { min-width: 0; display: grid; gap: 4px; padding: 9px 9px 7px; }
+.image-item-details strong { color: #35445c; font-size: 10px; }
+.image-item-details span { overflow: hidden; color: #8793a5; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.image-download-button { min-height: 34px; margin: auto 8px 8px; border: 1px solid #dce4f0; border-radius: 6px; background: #fff; color: #315a9f; font-size: 10px; font-weight: 750; }
+.image-download-button:hover:not(:disabled) { border-color: #8caaf2; background: #f8faff; }
+.image-download-button:disabled { opacity: .55; cursor: not-allowed; }
+
+@media (max-width: 520px) {
+  .image-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .image-section-head { align-items: flex-start; flex-direction: column; }
+  .quality-action.zip { width: 100%; }
+}

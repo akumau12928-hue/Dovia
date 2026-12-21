@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cleanupStaleTemporaryFiles } from '../temp-cleanup.js'
@@ -75,4 +75,25 @@ test('cleanup safely handles a downloads directory that does not exist yet', asy
   const missingDirectory = join(tmpdir(), `dovia-missing-${UUID}`)
   const report = await cleanupStaleTemporaryFiles(missingDirectory)
   assert.deepEqual(report, { scanned: 0, removed: 0, skipped: 0, failed: 0 })
+})
+
+test('cleanup removes only stale Dovia image-job directories', async (t) => {
+  const directory = await createTempDir(t)
+  const staleImageDir = join(directory, `.dovia-images-${UUID}`)
+  const freshImageDir = join(directory, '.dovia-images-223e4567-e89b-42d3-a456-426614174000')
+  const unrelatedDir = join(directory, '.image-cache')
+  await Promise.all([
+    mkdir(staleImageDir),
+    mkdir(freshImageDir),
+    mkdir(unrelatedDir),
+  ])
+  await writeFile(join(staleImageDir, 'old.png'), 'old image')
+  await writeFile(join(freshImageDir, 'fresh.png'), 'fresh image')
+  await setFileAge(staleImageDir, 5_000)
+
+  const report = await cleanupStaleTemporaryFiles(directory, { maxAgeMs: 1_000 })
+  assert.deepEqual(report, { scanned: 2, removed: 1, skipped: 1, failed: 0 })
+  await assert.rejects(readFile(join(staleImageDir, 'old.png')), { code: 'ENOENT' })
+  await readFile(join(freshImageDir, 'fresh.png'))
+  await readdir(unrelatedDir)
 })
